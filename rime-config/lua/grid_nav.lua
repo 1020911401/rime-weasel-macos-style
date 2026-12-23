@@ -1,0 +1,195 @@
+-- 候选窗导航（仿 macOS 手感，4 排展开版）：
+--   默认（菜单 page_size=5）：单行 5 个，自然宽度、紧凑间距；
+--   ↑/↓：切到 page_size=20 的展开方案（rime_ice_expand，4 排 × 5 列，共 20 个），
+--         当前输入自动恢复、高亮落在 20 页内原来的排再上/下一排；
+--   展开后：↑/↓ 跳上/下一排同列（第一排再按 ↑ 收起回单行 5 个），
+--           ←/→ 逐词，数字 1-5 选当前排第 d 个并上屏；空格上屏后自动收起；
+--   任何上屏（空格/数字/回车/标点）后由 commit_notifier 自动切回收起态；
+--   Page_Up/Page_Down、- / = 与右侧 < > 翻页箭头仍走 librime 默认翻页。
+local COLS = 5
+local PS_SMALL = 5
+local PS_BIG = 20
+local SMALL_ID = "rime_ice"
+local BIG_ID = "rime_ice_expand"
+
+-- 展开方案：复制编译好的 rime_ice.schema.yaml，只改 page_size 与 schema_id。
+-- Schema::page_size 是加载时缓存的（config:set_int 运行时不生效），只能切 Schema。
+local function ensure_variant()
+  pcall(function()
+    local dir = (os.getenv("APPDATA") or "") .. "/Rime/build/"
+    local f = io.open(dir .. "rime_ice.schema.yaml", "rb")
+    if not f then return end
+    local data = f:read("*a")
+    f:close()
+    data = data:gsub("page_size: 5", "page_size: 20", 1)
+    data = data:gsub("schema_id: rime_ice", "schema_id: rime_ice_expand", 1)
+    local o = io.open(dir .. "rime_ice_expand.schema.yaml", "wb")
+    if o then
+      o:write(data)
+      o:close()
+    end
+  end)
+end
+
+local function init(env)
+  pcall(function()
+    local ctx = env.engine.context
+    -- 每个 server 生命周期只生成一次展开方案；ApplySchema 重建组件时属性仍在
+    local ready = ""
+    pcall(function() ready = ctx:get_property("grid_variant_ready") or "" end)
+    if ready ~= "1" then
+      ensure_variant()
+      ctx:set_property("grid_variant_ready", "1")
+    end
+    -- 只挂一次 commit_notifier（属性名不以 _ 开头，不会被 ClearTransientOptions 清掉）
+    local hooked = ""
+    pcall(function() hooked = ctx:get_property("grid_nav_hook") or "" end)
+    if hooked == "1" then return end
+    ctx:set_property("grid_nav_hook", "1")
+    ctx.commit_notifier:connect(function(c)
+      local ps = env.engine.schema and env.engine.schema.page_size or 0
+      if ps >= PS_BIG then
+        pcall(function() env.engine:apply_schema(Schema(SMALL_ID)) end)
+        pcall(function() c:set_option("grid_expand", false) end)
+      end
+    end)
+  end)
+end
+
+local function processor(key, env)
+  if key:release() then return 2 end
+  local ctx = env.engine.context
+  if not ctx:is_composing() or not ctx:has_menu() then return 2 end
+  local seg = ctx.composition:back()
+  if not seg then return 2 end
+  local menu = seg.menu
+  if not menu then return 2 end
+
+  local ps = env.engine.schema.page_size or PS_SMALL
+  local expanded = ps >= PS_BIG
+  if not expanded then ps = PS_SMALL end
+
+  local idx = seg.selected_index or 0
+  local page = math.floor(idx / ps)
+  local li = idx % ps
+  local row = math.floor(li / COLS)
+  local col = li % COLS
+  local rows = math.max(1, math.floor(ps / COLS))
+
+  local function count(n)
+    if n < 0 then return 0 end
+    return menu:prepare(n + 1) or 0
+  end
+  local function exists(n)
+    return n >= 0 and count(n) > n
+  end
+  local function go(n)
+    ctx:highlight(n)
+    return 1
+  end
+  local function commit_idx(t)
+    ctx:highlight(t)
+    ctx:select(t)
+    if ctx:is_composing() then ctx:commit() end
+  end
+  local function switch_to(id, saved, target, expand)
+    local want = (id == BIG_ID) and PS_BIG or PS_SMALL
+    local cur = env.engine.schema and env.engine.schema.page_size or 0
+    if cur == want then
+      pcall(function() ctx:set_option("grid_expand", expand and true or false) end)
+      if target then pcall(function() ctx:highlight(target) end) end
+      return true
+    end
+    local ok = false
+    pcall(function()
+      local sch = Schema(id)
+      env.engine:apply_schema(sch)
+      ok = true
+    end)
+    if ok and saved and #saved > 0 then
+      pcall(function()
+        ctx:push_input(saved)
+        ctx:refresh_non_confirmed_composition()
+      end)
+    end
+    pcall(function() ctx:set_option("grid_expand", expand and true or false) end)
+    if ok and target then pcall(function() ctx:highlight(target) end) end
+    return ok
+  end
+
+  local repr = key:repr()
+
+  if not expanded then
+    -- ---------- 收起：单行 5 个 ----------
+    if repr == "Down" or repr == "Up" then
+      local base = math.floor(idx / PS_BIG) * PS_BIG
+      -- 20 个页里至少要有第二排才展开
+      if not exists(base + COLS) then return 1 end
+      local r = math.floor((idx - base) / COLS)
+      local nr = r
+      if repr == "Down" and r + 1 < (PS_BIG / COLS) then nr = r + 1 end
+      if repr == "Up" and r > 0 then nr = r - 1 end
+      local target = base + nr * COLS + col
+      if not exists(target) then target = idx end
+      switch_to(BIG_ID, ctx.input, target, true)
+      return 1
+    elseif repr == "Left" then
+      if idx > 0 then return go(idx - 1) end
+      return 1
+    elseif repr == "Right" then
+      if exists(idx + 1) then return go(idx + 1) end
+      return 1
+    elseif #repr == 1 and repr >= "1" and repr <= "5" then
+      local d = string.byte(repr) - string.byte("0")
+      local target = page * PS_SMALL + (d - 1)
+      if exists(target) then commit_idx(target) end
+      return 1
+    end
+    return 2
+  end
+
+  -- ---------- 展开：4 排 × 5 列 ----------
+  if repr == "Up" then
+    if row > 0 then
+      local target = idx - COLS
+      if exists(target) then return go(target) end
+      return 1
+    end
+    -- 第一排再按 ↑：收起回单行 5 个
+    switch_to(SMALL_ID, ctx.input, idx, false)
+    return 1
+  elseif repr == "Down" then
+    local target = idx + COLS
+    if row + 1 < rows and exists(target) then return go(target) end
+    local np = (page + 1) * ps
+    if exists(np) then return go(np) end
+    return 1
+  elseif repr == "Left" then
+    if idx > 0 then return go(idx - 1) end
+    return 1
+  elseif repr == "Right" then
+    if exists(idx + 1) then return go(idx + 1) end
+    return 1
+  elseif repr == "Escape" or (repr == "BackSpace" and #ctx.input <= 1) then
+    -- 取消 / 删光输入：清空组合并收起回单行
+    pcall(function() ctx:clear() end)
+    switch_to(SMALL_ID, "", nil, false)
+    return 1
+  elseif repr == "space" then
+    ctx:confirm_current_selection()
+    if ctx:is_composing() then ctx:commit() end
+    if not ctx:is_composing() then switch_to(SMALL_ID, "", nil, false) end
+    return 1
+  elseif #repr == 1 and repr >= "1" and repr <= "5" then
+    local d = string.byte(repr) - string.byte("0")
+    local target = page * ps + row * COLS + (d - 1)
+    if exists(target) then
+      commit_idx(target)
+      if not ctx:is_composing() then switch_to(SMALL_ID, "", nil, false) end
+    end
+    return 1
+  end
+  return 2
+end
+
+return { init = init, func = processor }

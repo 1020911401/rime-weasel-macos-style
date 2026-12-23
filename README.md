@@ -1,0 +1,109 @@
+# Rime / 小狼毫 仿 macOS 输入法体验（窄网格候选窗 + 居中切换 HUD）
+
+针对 Windows 的 **小狼毫 Weasel 0.18 + 雾凇拼音 (rime-ice)** 的一套定制：
+
+- **候选窗**：默认单行 5 个窄格子；按 `↑/↓` 展开成 **4 排 × 5 列（20 个）**，收起/展开同宽、同列宽、同字体、同高亮框；`←/→` 逐词，`↑/↓` 跳排同列，`1-5` 选当前排上屏，右侧有 `< >` 翻页箭头
+- **输入法状态 HUD**：屏幕正中弹出 macOS 风格的深色圆角方块，显示「中」/ `abc` / `ABC`（英文大小写随 Caps Lock 区分），约 0.8 秒淡出
+- **切换图标**：把小狼毫语言栏/托盘里的默认图标换成 macOS 风格的深色圆角 `中` / `A` 图标（`rime-config/icons/`）
+- **Ctrl+空格**：`中` / `abc` 切换（通过移除微软拼音，让 Ctrl+Space 直接控制小狼毫中英模式）；`Win+空格` 在「小狼毫 ↔ 英语(美国) ABC 键盘」之间切换
+
+> 本仓库是个人自用配置提取，依赖 Weasel 0.18 / librime 1.18 与 rime-ice；请先备份自己的 `%APPDATA%\Rime`。
+
+## 目录结构
+
+```
+rime-config/                   复制到 %APPDATA%\Rime\ 的内容
+  default.custom.yaml          候选窗 page_size=5、1-5 重复 4 组的标签、箭头配色
+  rime_ice.custom.yaml         网格/语法模型/图标 (schema/icon, schema/ascii_icon)
+  weasel.custom.yaml           窄网格样式：间距、margin、max_width=540、inline_preedit=false、配色
+  lua/grid_nav.lua             ↑↓ 展开/收起、方向键/数字导航（运行时切 Schema 实现 5↔20 个候选）
+  lua/grid_pad.lua             等宽候选单元（comment 补 U+3000；4 字候选补零宽字符；影子候选重建）
+  icons/ime_zh.ico, ime_en.ico macOS 风格深色圆角「中」/「A」图标
+hud/                           ImeHud 居中 HUD（C# / WinForms，.NET Framework 4.x）
+  ImeHud.cs
+  build.bat                    用系统自带 csc.exe 编译
+  install.ps1                  编译、安装到 %LOCALAPPDATA%\Programs\RimeImeHud、开机自启并启动
+tools/MakeIcons.cs             生成 ime_zh.ico / ime_en.ico（可选）
+scripts/                       可选的系统语言列表调整脚本（先看 README 再跑）
+```
+
+## 安装 Rime 配置
+
+1. 备份：`xcopy /E /I /Y "%APPDATA%\Rime" "%APPDATA%\Rime.bak"`
+2. 把 `rime-config/` 下的内容复制进 `%APPDATA%\Rime\`（同名 `.custom.yaml` 按需合并，不要覆盖你已有的其它定制）：
+   - `default.custom.yaml`
+   - `rime_ice.custom.yaml`
+   - `weasel.custom.yaml`
+   - `lua/grid_nav.lua`、`lua/grid_pad.lua`
+   - `icons/ime_zh.ico`、`icons/ime_en.ico`
+3. 部署并重启：
+   ```bat
+   "C:\Program Files\Rime\weasel-0.18.0\WeaselDeployer.exe" /deploy
+   ```
+   然后结束并重新启动 `WeaselServer.exe`（任务栏托盘退出→再开，或 PowerShell：
+   `Get-Process WeaselServer | Stop-Process -Force; Start-Process 'C:\Program Files\Rime\weasel-0.18.0\WeaselServer.exe'`）。
+
+注意：
+- `rime_ice.custom.yaml` 里的 `grammar/*` 指向万象语法模型 `wanxiang-lts-zh-hans.gram`（放 `%APPDATA%\Rime\`）；没有该文件也能用，只是少了整句语法打分。
+- `grid_nav.lua` 首次启动时会读取 `%APPDATA%\Rime\build\rime_ice.schema.yaml` 自动生成 `build\rime_ice_expand.schema.yaml`（`page_size: 20`），这是展开 4 排的关键；每次 `WeaselDeployer /deploy` 后首次启动会重新生成。
+- 若不用 4 排展开：删掉 `lua/grid_nav.lua`、`rime_ice.custom.yaml` 里的 `engine/processors/@before 6` 和 `engine/filters/+`，并把 `menu/page_size` 改回习惯值即可。
+
+## 快捷键与行为
+
+| 操作 | 收起（单行 5 个） | 展开（4 排 × 5 列 = 20 个） |
+|---|---|---|
+| `← / →` | 逐词移动（跨页） | 逐词移动（跨行/跨页） |
+| `↑ / ↓` | 展开；`↓` 落到下一排同列，`↑` 保持当前列 | 跳上/下一排同列；第一排按 `↑` 收回收起；末排按 `↓` 翻下一页 |
+| `1`-`5` | 选当前页第 n 个上屏 | 选当前排第 n 个上屏 |
+| 空格 | 上屏高亮项 | 上屏高亮项并收回收起 |
+| `Page_Up/Page_Down`、`-`/`=`、右侧 `< >` | 翻页（每次 5 个） | 翻页（每次 20 个） |
+| `Esc` / 删光输入 | 取消 | 取消并收起 |
+
+- 标点、回车、数字、空格、点击候选等**任何方式上屏后都会自动收回单行**（`grid_nav.lua` 的 `commit_notifier` 钩子 + Esc/Backspace 分支；一次性 property 守卫避免重复连接）。
+- 展开/收起通过 `Engine:apply_schema(Schema("rime_ice_expand"/"rime_ice"))` 切 Schema（`Schema::page_size_` 是加载时缓存的，无法用 config 热改），代价是切换瞬间约 0.1 秒；常规打字 ~1–3 ms/键。
+- 已知近似：`grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→560、T12→690）。
+- Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。
+
+## 切换 HUD 与图标
+
+### HUD（ImeHud）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\hud\install.ps1
+```
+
+- 单实例 WinForms，无托盘、无控制台，自启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RimeImeHud`
+- 触发：
+  - `Win+空格` 切到英语键盘（en-US）：居中显示 `abc` / `ABC`
+  - `Ctrl+空格` 切换小狼毫中文/英文模式：`中` ↔ `abc` / `ABC`
+  - 中文 ↔ 英文 由 `WM_IME_CONTROL / IMC_GETCONVERSIONMODE` 的 `IME_CMODE_NATIVE` 位读取真实状态（读不到时回退到 tail `rime.weasel.INFO` 的 `updated option: ascii_mode`）
+  - Caps Lock 打开时英文显示 `ABC`，关闭显示 `abc`
+- 尺寸：100px 圆角方块（约 1080p 屏高 9%），字号 44/27，淡入 90ms + 停留 560ms + 淡出 190ms
+- 自测：`ImeHud.exe --preview` 依次展示「中」「ABC」；日志（调试用）写到 `%TEMP%\RimeImeHud.log`（仅显示状态时写一行，可删）
+
+### Ctrl+空格 与系统语言列表
+
+Windows 的 Ctrl+空格 默认在**同语言多个输入法间切换**。如果系统里同时有「微软拼音 + 小狼毫」，Ctrl+空格 会把输入法切到默认的微软拼音，而不是切小狼毫的中/英。本仓库采用：
+
+1. 中文(简体，中国) 下**只保留小狼毫**（移除微软拼音）→ Ctrl+空格 直接切换小狼毫 中/英
+2. 语言列表保留 **英语(美国)** → Win+空格 在「小狼毫 ↔ ENG(ABC)」之间切换
+
+`scripts/remove_ms_pinyin.ps1` 与 `scripts/add_en_us.ps1` 可做这两步；运行前先：
+
+```powershell
+Get-WinUserLanguageList | Export-Clixml "$env:USERPROFILE\Desktop\langlist_backup.xml"
+```
+
+需要恢复微软拼音时可在「设置 → 时间和语言 → 语言和区域 → 中文(简体，中国) → 语言选项 → 添加键盘」添加，或用备份的 xml 恢复。
+
+### 图标
+
+`schema/icon` 与 `schema/ascii_icon` 指向 `%APPDATA%\Rime\icons\ime_zh.ico` / `ime_en.ico`（尺寸 16–64px，深色圆角底 + 白字「中」/「A」）。修改配色可改 `tools/MakeIcons.cs` 后重新运行：
+```bat
+csc /nologo /target:exe /out:MakeIcons.exe /r:System.Drawing.dll MakeIcons.cs
+MakeIcons.exe
+```
+
+## 许可
+
+MIT

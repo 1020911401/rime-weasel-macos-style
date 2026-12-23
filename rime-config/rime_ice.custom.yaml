@@ -1,0 +1,14 @@
+# rime-ice 定制：万象语法模型 + 2×5 网格候选（等宽 pad 过滤器 + 网格导航 Lua processor）
+patch:
+  "engine/processors/@before 6": lua_processor@*grid_nav
+  "engine/filters/+":
+    - lua_filter@*grid_pad
+  grammar/language: wanxiang-lts-zh-hans
+  grammar/collocation_max_length: 6
+  grammar/collocation_min_length: 3
+  grammar/collocation_penalty: -14
+  grammar/non_collocation_penalty: -6
+  grammar/weak_collocation_penalty: -100
+  grammar/rear_penalty: -20
+  schema/icon: icons/ime_zh.ico
+  schema/ascii_icon: icons/ime_en.ico

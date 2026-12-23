@@ -1,0 +1,5 @@
+# 默认：每页 5 个（单行 5 列自然宽度）
+# 展开时由 lua/grid_nav.lua 切到 build/rime_ice_expand.schema.yaml（每页 20 个，4 排 × 5 列）
+patch:
+  menu/page_size: 5
+  menu/alternative_select_labels: ["1", "2", "3", "4", "5", "1", "2", "3", "4", "5", "1", "2", "3", "4", "5", "1", "2", "3", "4", "5"]
