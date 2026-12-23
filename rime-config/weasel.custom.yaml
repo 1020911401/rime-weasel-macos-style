@@ -10,5 +10,6 @@ patch:
   style/layout/margin_y: 4
   style/layout/spacing: 4
   style/layout/max_width: 540
+  style/candidate_abbreviate_length: 6
   preset_color_schemes/purity_of_form_custom/prevpage_color: 0xEEEEEE
   preset_color_schemes/purity_of_form_custom/nextpage_color: 0xEEEEEE

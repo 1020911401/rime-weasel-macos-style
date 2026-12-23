@@ -87,10 +87,24 @@ local function processor(key, env)
     ctx:highlight(n)
     return 1
   end
+  local function selected_text()
+    local r = nil
+    pcall(function()
+      local c = ctx:get_selected_candidate()
+      if c then r = c.text end
+    end)
+    return r
+  end
   local function commit_idx(t)
     ctx:highlight(t)
+    local exp = selected_text()
     ctx:select(t)
-    if ctx:is_composing() then ctx:commit() end
+    -- 联想模式：select 上屏后可能立刻留下下一轮联想候选（仍在 composing），此时不能再 commit，
+    -- 否则会把联想出的下一个词也一并上屏（如 你好嗎 + 的）。只有原候选仍未上屏时才补 commit。
+    if ctx:is_composing() then
+      local now = selected_text()
+      if exp ~= nil and now == exp then ctx:commit() end
+    end
   end
   local function switch_to(id, saved, target, expand)
     local want = (id == BIG_ID) and PS_BIG or PS_SMALL
@@ -176,8 +190,12 @@ local function processor(key, env)
     switch_to(SMALL_ID, "", nil, false)
     return 1
   elseif repr == "space" then
+    local exp = selected_text()
     ctx:confirm_current_selection()
-    if ctx:is_composing() then ctx:commit() end
+    if ctx:is_composing() then
+      local now = selected_text()
+      if exp ~= nil and now == exp then ctx:commit() end
+    end
     if not ctx:is_composing() then switch_to(SMALL_ID, "", nil, false) end
     return 1
   elseif #repr == 1 and repr >= "1" and repr <= "5" then

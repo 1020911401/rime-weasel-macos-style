@@ -12,3 +12,16 @@ patch:
   grammar/rear_penalty: -20
   schema/icon: icons/ime_zh.ico
   schema/ascii_icon: icons/ime_en.ico
+  # 超长拼音预编辑：只显示最后 32 个字符并前置省略号，避免候选窗被撑到满屏（纯显示，不影响输入/上屏）
+  "translator/preedit_format/+":
+    - "xform/^.{1,}(.{32})$/…$1/"
+  # 联想输入（librime-predict，rime.dll 内置 predictor/predict_translator；predict.db 放用户目录）
+  "switches/+":
+    - name: prediction
+      states: ["关闭联想", "开启联想"]
+      reset: 1
+  "engine/processors/@before 0": predictor
+  "engine/translators/@before 0": predict_translator
+  predictor/db: predict.db
+  predictor/max_candidates: 5
+  predictor/max_iterations: 3
