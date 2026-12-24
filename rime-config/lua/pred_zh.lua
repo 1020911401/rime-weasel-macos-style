@@ -1,19 +1,25 @@
 -- 中文联想翻译器（lua_translator@*pred_zh）：
 -- 当 segment 带 prediction 标签（由 pred_pre.lua 在中文上屏后创建）时给出候选。
--- 候选来源与排序（最多 5 个、去重、只中文）：
---   1) 个人历史（%APPDATA%\RimeImeHud\zh_history.txt，最近 4000 个上屏词，权重 2）：
---      「前两词 -> 下一词」优先于「上一词 -> 下一词」；
---   2) 句子上下文：
---      a. 现场历史（zh_history.txt）里最近 3~6 个字 -> 下一词（内存统计，权重 2）
---      b. 导入语料统计 %APPDATA%\RimeImeHud\zh_ctx.txt（tools/import_corpus.py 生成，3~6 字前缀）
---   3) 词库搭配表（lua/pred_extra.txt，tools/build_pred_extra.py 生成）：最近 1~4 字前缀
+-- 候选来源统一打分后排序（本地离线 n-gram 重排，不联网）：
+--   * 个人历史（zh_history.txt，最近 4000 词，权重高）：前两词->下一词、上一词->下一词、最近 3~6 字->下一词
+--   * 导入语料（tools/import_corpus.py 生成）：zh_ctx.txt（3~6 字上下文）、zh_bi.txt（词级 bigram）、zh_uni.txt（词频）
+--   * 词库搭配（lua/pred_extra.txt，tools/build_pred_extra.py 生成）：1~4 字前缀，按排序位置给分
 local LIMIT = 5
-local extras = nil
-local ctxmap = nil
-local personal = nil
+local extras, ctxmap, uni, bimap, personal = nil, nil, nil, nil, nil
 
 local function appdata()
   return os.getenv("APPDATA") or ""
+end
+
+local function split_pairs(rest)
+  -- "w=3|w2=2" -> { {w=..., n=...}, ... }（没有 =n 的按 1 计）
+  local out = {}
+  for item in rest:gmatch("[^|]+") do
+    local w, n = item:match("^([^=]+)=(%d+)$")
+    if w then out[#out + 1] = { w = w, n = tonumber(n) or 1 }
+    elseif item ~= "" then out[#out + 1] = { w = item, n = 1 } end
+  end
+  return out
 end
 
 local function load_extras()
@@ -43,15 +49,37 @@ local function load_ctx()
     if not f then return end
     for line in f:lines() do
       local pre, rest = line:match("^([^\t]+)\t(.+)$")
-      if pre and rest then
-        local list = {}
-        for w in rest:gmatch("[^|]+") do list[#list + 1] = w end
-        ctxmap[pre] = list
-      end
+      if pre and rest then ctxmap[pre] = split_pairs(rest) end
     end
     f:close()
   end)
   return ctxmap
+end
+
+local function load_uni_bi()
+  if uni ~= nil then return end
+  uni = {}
+  bimap = {}
+  pcall(function()
+    local f = io.open(appdata() .. "/RimeImeHud/zh_uni.txt", "r")
+    if f then
+      for line in f:lines() do
+        local w, n = line:match("^([^\t]+)\t(%d+)$")
+        if w then uni[w] = tonumber(n) end
+      end
+      f:close()
+    end
+  end)
+  pcall(function()
+    local f = io.open(appdata() .. "/RimeImeHud/zh_bi.txt", "r")
+    if f then
+      for line in f:lines() do
+        local a, b, n = line:match("^([^\t]+)\t([^\t]+)\t(%d+)$")
+        if a then bimap[a .. "\1" .. b] = tonumber(n) end
+      end
+      f:close()
+    end
+  end)
 end
 
 local function read_lines(path, max_tail)
@@ -87,8 +115,7 @@ local function utf8_suffix(s, n)
   return table.concat(chars, "", len - n + 1, len)
 end
 
--- 把一串「上屏词」序列累加到 bi/tri 统计；"__BRK__" 表示句子边界（重置上下文）
--- with_ctx=true 时同时统计「最近 3~6 个字 -> 下一词」的上下文表
+-- 把一串「上屏词」序列累加到 personal 统计；"__BRK__" 表示句子边界（重置上下文）
 local function add_sequence(lines, mult, with_ctx)
   local p2, p1 = nil, nil
   local buf = ""
@@ -118,7 +145,6 @@ local function add_sequence(lines, mult, with_ctx)
           t[w] = (t[w] or 0) + mult
         end
       end
-      -- 滚动保留最近 6 个字
       local combined = buf .. w
       while utf8_len(combined) > 6 do
         combined = combined:gsub("^[%z\1-\127\194-\244][\128-\191]*", "", 1)
@@ -132,22 +158,9 @@ end
 local function load_personal()
   if personal ~= nil then return personal end
   personal = { bi = {}, tri = {}, ctx = {} }
-  -- 只有实时上屏历史进入 personal 统计；导入语料只通过 zh_ctx.txt（3~6 字上下文）参与，
-  -- 避免语料里的日志/草稿把「上一词 -> 下一词」刷偏
+  -- 只有实时上屏历史进入 personal 统计；导入语料通过 zh_ctx / zh_bi / zh_uni 参与打分
   add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_history.txt", 4000), 2, true)
   return personal
-end
-
-local function sorted_keys(counts)
-  local arr = {}
-  for w, n in pairs(counts) do arr[#arr + 1] = { w = w, n = n } end
-  table.sort(arr, function(a, b)
-    if a.n ~= b.n then return a.n > b.n end
-    return a.w < b.w
-  end)
-  local out = {}
-  for i = 1, #arr do out[i] = arr[i].w end
-  return out
 end
 
 local function utf8_chars(s)
@@ -166,56 +179,105 @@ local function is_cjk_text(t)
   return n >= 1 and n <= 6
 end
 
-local function add_list(dst, seen, list)
-  if not list then return end
-  for _, w in ipairs(list) do
-    if #dst >= LIMIT then return end
-    if w and w ~= "" and not seen[w] and is_cjk_text(w) then
-      seen[w] = true
-      dst[#dst + 1] = w
-    end
-  end
+local function log1p(x)
+  if x < 0 then x = 0 end
+  return math.log(x + 1)
 end
 
 local function compute(pctx, w1, w2)
-  local merged, seen = {}, {}
   local p = load_personal()
-  -- 1) 个人历史：前两词 -> 下一词，再上一词 -> 下一词
+  local chars = utf8_chars(pctx)
+  local scores = {}
+  local function add(w, s)
+    if not w or w == "" or not is_cjk_text(w) then return end
+    local cur = scores[w]
+    if not cur or s > cur then scores[w] = s end
+  end
+  -- 1) 个人历史（同一个 candidate 取各来源里最高的分，避免重复叠加）
   if w2 ~= "" and w1 ~= "" then
     local t = p.tri[w2 .. "\1" .. w1]
-    if t then add_list(merged, seen, sorted_keys(t)) end
+    if t then
+      for w, n in pairs(t) do add(w, 8 + 2 * log1p(n)) end
+    end
   end
   if w1 ~= "" then
     local b = p.bi[w1]
-    if b then add_list(merged, seen, sorted_keys(b)) end
+    if b then
+      for w, n in pairs(b) do add(w, 5 + 1.5 * log1p(n)) end
+    end
   end
-  -- 2) 句子上下文：用最近 3~6 个字查表（先长后短；现场历史优先，其次导入语料）
-  local chars = utf8_chars(pctx)
-  local cm = nil
   if #chars >= 3 then
-    cm = load_ctx()
     for n = math.min(6, #chars), 3, -1 do
       local pre = table.concat(chars, "", #chars - n + 1, #chars)
       local t = p.ctx[pre]
-      if t then add_list(merged, seen, sorted_keys(t)) end
-      add_list(merged, seen, cm[pre])
+      if t then
+        for w, c in pairs(t) do add(w, 5 + 1.3 * log1p(c) + 0.9 * (n - 3)) end
+      end
     end
   end
-  -- 3) 词库搭配：最近 1~4 个字做前缀
+  -- 2) 导入语料的字级上下文（3~6 字，越长越可信）
+  local cm = load_ctx()
+  if #chars >= 3 then
+    for n = math.min(6, #chars), 3, -1 do
+      local pre = table.concat(chars, "", #chars - n + 1, #chars)
+      local list = cm[pre]
+      if list then
+        for _, it in ipairs(list) do add(it.w, 4 + 1.2 * log1p(it.n) + 0.8 * (n - 3)) end
+      end
+    end
+  end
+  -- 3) 词库搭配（2~4 字前缀，按前缀长度和排序位置给分；单字前缀太散，除非没有更长上下文）
   local ex = load_extras()
-  for n = math.min(4, #chars), 1, -1 do
-    local pre = table.concat(chars, "", #chars - n + 1, #chars)
-    add_list(merged, seen, ex[pre])
+  local min_n = 2
+  if #chars < 2 then
+    local list = ex[w1 ~= "" and w1 or pctx]
+    if list then
+      for i, w in ipairs(list) do add(w, 0.8 + 0.3 * (#list + 1 - i)) end
+    end
+  else
+    for n = math.min(4, #chars), min_n, -1 do
+      local pre = table.concat(chars, "", #chars - n + 1, #chars)
+      local list = ex[pre]
+      if list then
+        for i, w in ipairs(list) do add(w, 1 + 0.35 * (#list + 1 - i) + 0.7 * (n - 2)) end
+      end
+    end
   end
-  if #chars == 0 and w1 ~= "" then
-    add_list(merged, seen, ex[w1])
+  -- 4) 词级 bigram + 词频（对所有候选统一加分）
+  load_uni_bi()
+  local out = {}
+  for w, s in pairs(scores) do
+    if w == w1 then
+      -- 不推荐和上一个词完全相同的词
+    else
+      if w1 ~= "" then
+        local bn = bimap[w1 .. "\1" .. w]
+        if bn then s = s + 1.5 + 1.0 * log1p(bn) end
+      end
+      local un = uni[w]
+      if un then s = s + 0.25 * log1p(un) end
+      out[#out + 1] = { w = w, s = s }
+    end
   end
-  return merged
+  table.sort(out, function(a, b)
+    if a.s ~= b.s then return a.s > b.s end
+    return a.w < b.w
+  end)
+  local res = {}
+  for i = 1, math.min(LIMIT, #out) do res[i] = out[i].w end
+  return res
 end
 
 local M = {}
 
 function M.init(env)
+  -- 启动时预热，避免第一次联想卡顿
+  pcall(function()
+    load_extras()
+    load_ctx()
+    load_uni_bi()
+    load_personal()
+  end)
 end
 
 function M.func(input, seg, env)
@@ -240,11 +302,7 @@ function M.func(input, seg, env)
   end)
   local list = compute(pctx, w1, w2)
   for _, w in ipairs(list) do
-    local skip = (w == w1)
-    local ok, cand = false, nil
-    if not skip then
-      ok, cand = pcall(Candidate, "prediction", seg.start, seg._end, w, "")
-    end
+    local ok, cand = pcall(Candidate, "prediction", seg.start, seg._end, w, "")
     if ok and cand then
       pcall(function() cand.quality = 50 end)
       yield(cand)

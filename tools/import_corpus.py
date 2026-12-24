@@ -148,11 +148,20 @@ def main():
 
     # 句子级上下文统计：用前面 3~6 个字（跨词）预测下一个词，写到 zh_ctx.txt
     ctx = collections.defaultdict(dict)
+    uni = collections.Counter()
+    bi = collections.defaultdict(dict)
     buf = ""
+    prev = None
     for t in clean:
         if t == "__BRK__":
             buf = ""
+            prev = None
             continue
+        uni[t] += 1
+        if prev is not None:
+            d = bi[prev]
+            d[t] = d.get(t, 0) + 1
+        prev = t
         for L in range(3, min(6, len(buf)) + 1):
             key = buf[-L:]
             d = ctx[key]
@@ -163,11 +172,28 @@ def main():
         if sum(d.values()) < 2:
             continue
         top = sorted(d.items(), key=lambda kv: -kv[1])[:4]
-        lines.append(key + "\t" + "|".join(w for w, _ in top))
+        lines.append(key + "\t" + "|".join("%s=%d" % (w, n) for w, n in top))
     lines.sort()
     with open(ctx_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("ctx keys=%d kept=%d bytes=%d -> %s" % (len(ctx), len(lines), os.path.getsize(ctx_path), ctx_path))
+
+    # 词级 uni / bi 统计，供打分重排
+    base = os.path.dirname(out_path)
+    uni_path = os.path.join(base, "zh_uni.txt")
+    with open(uni_path, "w", encoding="utf-8", newline="\n") as f:
+        for w, n in sorted(uni.items(), key=lambda kv: (-kv[1], kv[0])):
+            f.write("%s\t%d\n" % (w, n))
+    bi_path = os.path.join(base, "zh_bi.txt")
+    bi_lines = []
+    for a, d in bi.items():
+        for b, n in d.items():
+            if n >= 2:
+                bi_lines.append("%s\t%s\t%d" % (a, b, n))
+    bi_lines.sort()
+    with open(bi_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(bi_lines) + "\n")
+    print("uni=%d bi_kept=%d bytes=%d -> %s" % (len(uni), len(bi_lines), os.path.getsize(bi_path), bi_path))
     print("sample:", " ".join(clean[:40]))
     return 0
 
