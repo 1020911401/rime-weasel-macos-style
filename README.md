@@ -148,6 +148,17 @@ csc /nologo /target:exe /out:MakeIcons.exe /r:System.Drawing.dll MakeIcons.cs
 MakeIcons.exe
 ```
 
+### 个人联想语料导入（聊天记录 / 文案 / 文档）
+
+```powershell
+# 例：把导出的聊天 txt、自己写的文案、文档喂给联想（目录会递归收集 .txt/.md）
+python tools\import_corpus.py "D:\chat_export" "C:\Users\z\Desktop\和美佳" "C:\Users\z\Desktop\公众号文章"
+```
+
+- 切词用雾凇词库正向最大匹配，写到 `%APPDATA%\RimeImeHud\zh_corpus.txt`（每行一个词，`__BRK__` 为句子边界）
+- 联想时：`zh_history.txt`（你实时上屏的词，最近 4000 个，权重 2）优先于 `zh_corpus.txt`（导入语料，权重 1），再低于词库搭配表；删掉这两个文件即可重置个人学习
+- 想让联想更贴你的行业词，把聊天记录导出成 txt（QQ：聊天记录管理 → 导出消息记录为 txt；微信 PC 4.x 没有官方 txt 导出，可选复制聊天文字另存为 txt）丢进去再跑一次脚本，重启小狼毫即可生效
+
 ## 语音输入（可选）
 
 ```powershell

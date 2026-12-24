@@ -33,36 +33,55 @@ local function load_extras()
   return extras
 end
 
-local function load_personal()
-  if personal ~= nil then return personal end
-  personal = { bi = {}, tri = {} }
+local function read_lines(path, max_tail)
+  local out = {}
   pcall(function()
-    local f = io.open(appdata() .. "/RimeImeHud/zh_history.txt", "r")
+    local f = io.open(path, "r")
     if not f then return end
-    local lines = {}
     for line in f:lines() do
       local t = line:match("^%s*(.-)%s*$")
-      if t ~= "" then lines[#lines + 1] = t end
+      if t ~= "" then out[#out + 1] = t end
     end
     f:close()
-    local start = math.max(1, #lines - 4000)
-    local p2, p1 = nil, nil
-    for i = start, #lines do
-      local w = lines[i]
+  end)
+  if max_tail and #out > max_tail then
+    local tail = {}
+    for i = #out - max_tail + 1, #out do tail[#tail + 1] = out[i] end
+    return tail
+  end
+  return out
+end
+
+-- 把一串「上屏词」序列累加到 bi/tri 统计；"__BRK__" 表示句子边界（重置前两词）
+local function add_sequence(lines, mult)
+  local p2, p1 = nil, nil
+  for i = 1, #lines do
+    local w = lines[i]
+    if w == "__BRK__" then
+      p2, p1 = nil, nil
+    else
       if p1 then
         local b = personal.bi[p1]
         if not b then b = {}; personal.bi[p1] = b end
-        b[w] = (b[w] or 0) + 1
+        b[w] = (b[w] or 0) + mult
         if p2 then
           local k = p2 .. "\1" .. p1
           local t = personal.tri[k]
           if not t then t = {}; personal.tri[k] = t end
-          t[w] = (t[w] or 0) + 1
+          t[w] = (t[w] or 0) + mult
         end
       end
       p2, p1 = p1, w
     end
-  end)
+  end
+end
+
+local function load_personal()
+  if personal ~= nil then return personal end
+  personal = { bi = {}, tri = {} }
+  -- 现场历史（最近 4000 词）权重 2；导入的语料文件（zh_corpus.txt）权重 1
+  add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_history.txt", 4000), 2)
+  add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_corpus.txt", 400000), 1)
   return personal
 end
 
