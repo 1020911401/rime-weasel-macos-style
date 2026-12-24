@@ -175,6 +175,8 @@ namespace RimeImeHud
         Dictionary<string, List<string>> appHist = new Dictionary<string, List<string>>();
         string prefsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud");
         string prefsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud", "app_prefs.txt");
+        string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud", "state.txt");
+        string lastStateFile = "";
         DateTime ignoreLearnUntil = DateTime.MinValue;
         bool lastChinese = true;
         bool lastChineseValid = false;
@@ -605,6 +607,17 @@ namespace RimeImeHud
                 stateKey = 0;
             }
             bool chinese = native;
+            try
+            {
+                string st = "english=" + (native ? "0" : "1") + "\nlabel=" + label + "\nhwnd=" + hwnd.ToInt64().ToString("X");
+                if (st != lastStateFile)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(statePath));
+                    File.WriteAllText(statePath, st, new UTF8Encoding(false));
+                    lastStateFile = st;
+                }
+            }
+            catch { }
             if (lastState == -1)
             {
                 // 启动后先静默记录当前状态，不弹 HUD

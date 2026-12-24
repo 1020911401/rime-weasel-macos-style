@@ -145,6 +145,7 @@ namespace RimeEnglishSuggest
         IntPtr lastFg = IntPtr.Zero;
         bool englishNow = false, excludedNow = false;
         string dir;
+        string statePath;
         string wordPath, excludePath;
 
         public SugContext()
@@ -153,6 +154,7 @@ namespace RimeEnglishSuggest
             Directory.CreateDirectory(dir);
             wordPath = Path.Combine(dir, "english_words.txt");
             excludePath = Path.Combine(dir, "english_exclude.txt");
+            statePath = Path.Combine(dir, "state.txt");
             LoadWords();
             LoadExclude();
             timer.Interval = 150;
@@ -265,8 +267,30 @@ namespace RimeEnglishSuggest
                 if (fg != lastFg) { lastFg = fg; HideAll(); }
                 if (fg == IntPtr.Zero) return;
                 string app = GetProcessName(fg);
+                bool oldEng = englishNow;
                 excludedNow = exclude.Contains(app);
-                englishNow = !excludedNow && IsEnglishMode(fg);
+                bool eng;
+                bool gotFile = false; bool fileEng = false; IntPtr fileHwnd = IntPtr.Zero;
+                try
+                {
+                    if (File.Exists(statePath))
+                    {
+                        string[] lines = File.ReadAllLines(statePath);
+                        foreach (string ln in lines)
+                        {
+                            if (ln.StartsWith("english=")) fileEng = ln.EndsWith("1");
+                            else if (ln.StartsWith("hwnd="))
+                            {
+                                long v; if (long.TryParse(ln.Substring(5), System.Globalization.NumberStyles.HexNumber, null, out v)) { fileHwnd = new IntPtr(v); gotFile = true; }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                if (gotFile && fileHwnd == fg) eng = fileEng;
+                else eng = IsEnglishMode(fg);
+                englishNow = !excludedNow && eng;
+                if (englishNow != oldEng)
                 if (excludedNow || !englishNow)
                 {
                     if (buffer.Length > 0) { buffer = ""; HideAll(); }
