@@ -47,12 +47,45 @@ local function init(env)
     if hooked == "1" then return end
     ctx:set_property("grid_nav_hook", "1")
     ctx.commit_notifier:connect(function(c)
+      -- 联想令牌：只有「真实选词上屏」（不是选联想词）才允许下一轮联想显示；
+      -- 显示过后 pred_shown=1，后续组合被清空（切输入法/失焦/Esc）时 update 钩子会把 pred_allow 关掉
+      pcall(function()
+        local cand = c:get_selected_candidate()
+        local is_pred = false
+        if cand then
+          local ok, tp = pcall(function() return cand.type end)
+          if ok and tp == "prediction" then is_pred = true end
+          if not is_pred then
+            local ok2, g = pcall(function() return cand:get_genuine() end)
+            if ok2 and g then
+              local ok3, gtp = pcall(function() return g.type end)
+              if ok3 and gtp == "prediction" then is_pred = true end
+            end
+          end
+        end
+        c:set_property("pred_allow", is_pred and "0" or "1")
+        c:set_property("pred_shown", "0")
+      end)
       local ps = env.engine.schema and env.engine.schema.page_size or 0
       if ps >= PS_BIG then
         pcall(function() env.engine:apply_schema(Schema(SMALL_ID)) end)
         pcall(function() c:set_option("grid_expand", false) end)
       end
     end)
+    local hooked2 = ""
+    pcall(function() hooked2 = ctx:get_property("pred_update_hook") or "" end)
+    if hooked2 ~= "1" then
+      ctx:set_property("pred_update_hook", "1")
+      ctx.update_notifier:connect(function(c)
+        local ok, shown = pcall(function() return c:get_property("pred_shown") end)
+        if ok and shown == "1" and c.input == "" then
+          pcall(function()
+            c:set_property("pred_allow", "0")
+            c:set_property("pred_shown", "0")
+          end)
+        end
+      end)
+    end
   end)
 end
 

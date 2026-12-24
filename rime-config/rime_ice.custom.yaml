@@ -24,4 +24,4 @@ patch:
   "engine/translators/@before 0": predict_translator
   predictor/db: predict.db
   predictor/max_candidates: 5
-  predictor/max_iterations: 3
+  predictor/max_iterations: 1

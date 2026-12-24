@@ -54,31 +54,54 @@ local function set_comment(cand, newcomment)
   return cand
 end
 
+local function pad_cand(cand)
+  local text = cand.text or ""
+  local comment = cand.comment or ""
+  local w = width_of(text) + width_of(comment)
+  if w < TARGET then
+    local pad = TARGET - w
+    local extra = string.rep("　", pad // 2) .. ((pad % 2 == 1) and " " or "")
+    return set_comment(cand, comment .. extra)
+  elseif w == TARGET and comment == "" then
+    return set_comment(cand, "\226\128\139")
+  end
+  return cand
+end
+
+local function is_prediction(cand)
+  local ok, tp = pcall(function() return cand.type end)
+  if ok and tp == "prediction" then return true end
+  -- uniquifier 等包装后 type 可能不再是 prediction，检查 genuine
+  local ok2, g = pcall(function() return cand:get_genuine() end)
+  if ok2 and g then
+    local ok3, gtp = pcall(function() return g.type end)
+    if ok3 and gtp == "prediction" then return true end
+  end
+  return false
+end
+
 local function filter(input, env)
   local pad_on = false
+  local allow_pred = false
+  local ctx = nil
   pcall(function()
-    pad_on = env.engine.context:get_option("grid_expand") and true or false
+    ctx = env.engine.context
+    pad_on = ctx:get_option("grid_expand") and true or false
+    allow_pred = (ctx:get_property("pred_allow") == "1")
   end)
-  if not pad_on then
-    -- 单行收起：不补等宽，候选自然宽度、紧凑排布
-    for cand in input:iter() do
-      yield(cand)
-    end
-    return
-  end
+  local showed_pred = false
   for cand in input:iter() do
-    local text = cand.text or ""
-    local comment = cand.comment or ""
-    local w = width_of(text) + width_of(comment)
-    if w < TARGET then
-      local pad = TARGET - w
-      local extra = string.rep("　", pad // 2) .. ((pad % 2 == 1) and " " or "")
-      yield(set_comment(cand, comment .. extra))
-    elseif w == TARGET and comment == "" then
-      -- 正好 4 个汉字宽的候选也放一个零宽字符当 comment，让它和补空格的候选一样有 comment 间距，4px 不差
-      yield(set_comment(cand, "\226\128\139"))
+    if is_prediction(cand) then
+      -- 联想候选只在刚上屏一个真实词的那次显示；切输入法/聚焦等产生的陈旧联想丢掉
+      if allow_pred then
+        if not showed_pred then
+          showed_pred = true
+          if ctx then pcall(function() ctx:set_property("pred_shown", "1") end) end
+        end
+        yield(pad_on and pad_cand(cand) or cand)
+      end
     else
-      yield(cand)
+      yield(pad_on and pad_cand(cand) or cand)
     end
   end
 end
