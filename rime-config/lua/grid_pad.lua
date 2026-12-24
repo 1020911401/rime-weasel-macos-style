@@ -1,25 +1,42 @@
 -- 等宽候选单元（收起单行 / 展开 4 排都用同一套窄格子）：
 -- 给每个候选的 comment 补全角空格占位（comment 不上屏），
 -- 使 Weasel 按 style/layout/max_width 换行时每行固定 5 个候选。
--- TARGET=8（4 个汉字宽）配合 max_width=540：5 列总宽约 455px，比之前的 6 字宽（~615px）窄。
+-- TARGET=8（4 个汉字宽）、candidate_spacing=8、max_width=520：展开 5 列总宽约 447px；仅展开时补宽，单行自然紧凑。
 -- 影子候选（如 emoji 👋）的 comment 写不进去，就复制成普通 Candidate 再补。
 local TARGET = 8
 
 local function width_of(s)
+  -- 按显示宽度计：CJK 2，ASCII 1；emoji 组合（VS16/ZWJ/肤色/键帽）整体按 2 计，避免宽度算大导致格子变窄错位
   local w, i, n = 0, 1, #s
+  local skip_next = false
   while i <= n do
     local b = s:byte(i)
+    local cp, len
     if b < 0x80 then
-      w = w + 1; i = i + 1
-    elseif b >= 0xF0 then
-      w = w + 2; i = i + 4   -- 4-byte (emoji 等)
-    elseif b >= 0xE0 then
-      w = w + 2; i = i + 3   -- 3-byte CJK
-    elseif b >= 0xC0 then
-      w = w + 1; i = i + 2
+      cp = b; len = 1
+    elseif b < 0xE0 then
+      cp = b - 0xC0; len = 2
+    elseif b < 0xF0 then
+      cp = b - 0xE0; len = 3
     else
-      i = i + 1
+      cp = b - 0xF0; len = 4
     end
+    if len > 1 then
+      for k = 1, len - 1 do
+        local nb = s:byte(i + k) or 0x80
+        cp = cp * 64 + (nb - 0x80)
+      end
+    end
+    if cp == 0xFE0E or cp == 0xFE0F or cp == 0x20E3 or cp == 0x200D then
+      if cp == 0x200D then skip_next = true end
+    elseif (cp >= 0x1F3FB and cp <= 0x1F3FF) or skip_next then
+      skip_next = false
+    else
+      if cp < 0x80 then w = w + 1
+      elseif cp < 0x1100 then w = w + 1
+      else w = w + 2 end
+    end
+    i = i + len
   end
   return w
 end

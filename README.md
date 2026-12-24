@@ -73,6 +73,7 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 
 - 标点、回车、数字、空格、点击候选等**任何方式上屏后都会自动收回单行**（`grid_nav.lua` 的 `commit_notifier` 钩子 + Esc/Backspace 分支；一次性 property 守卫避免重复连接）。
 - 展开/收起通过 `Engine:apply_schema(Schema("rime_ice_expand"/"rime_ice"))` 切 Schema（`Schema::page_size_` 是加载时缓存的，无法用 config 热改），代价是切换瞬间约 0.1 秒；常规打字 ~1–3 ms/键。
+- 展开网格对齐：`grid_pad.lua` 的 `width_of` 按显示宽度计（CJK=2、ASCII=1；emoji 的 VS16/ZWJ/肤色/键帽整体按 2），单字/双字/emoji 候选都补到同一格宽（4 字），4 排 5 列上下对齐；布局仍按 Weasel 的候选文字左对齐（没有水平居中项），收紧格子/间距即可减少留白。
 - 已知近似：展开时 `grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→540、T12→650 配 spacing8；改间距/字号需重新估算）。
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
 - 联想输入：已接 `predictor` / `predict_translator`（`switches` 里 `prediction`，默认 `开启联想`，想临时关可切到 `关闭联想`）；`predictor/max_candidates: 5`、`max_iterations: 3`（可连续联想 3 次）。上屏后候选窗仍会显示下一词候选，数字 `1-5` / 空格选中后会继续联想；`grid_nav.lua` 的 `commit_idx` / 空格分支专门处理了「联想态 select 后仍 composing」的情况，避免把下一词一起误上屏。联想只在中文候选上屏后出现，需要 `predict.db`。
