@@ -8,7 +8,7 @@
 - **超长输入保护**：拼音预编辑太长时只显示末尾 32 字符并前置 `…`；超长候选只截断显示（`candidate_abbreviate_length: 6`，实际上屏仍是完整词）
 - **语音输入（可选）**：`Ctrl+Alt+V` 开始/结束离线语音听写（Windows 自带中文 SAPI 识别器），识别结果直接输入当前光标处；需要可用的麦克风
 - **切换图标**：把小狼毫语言栏/托盘里的默认图标换成 macOS 风格的深色圆角 `中` / `A` 图标（`rime-config/icons/`）
-- **Ctrl+空格**：`中` / `abc` 切换（通过移除微软拼音，让 Ctrl+Space 直接控制小狼毫中英模式）；`Win+空格` 在「小狼毫 ↔ 英语(美国) ABC 键盘」之间切换
+- **Ctrl+空格**：`中` / `abc` 切换（通过移除微软拼音，让 Ctrl+Space 直接控制小狼毫中英模式）；**不再安装英语(美国)键盘、也不再占用 Win+空格**（留给 WinRust 聚焦搜索）
 
 > 本仓库是个人自用配置提取，依赖 Weasel 0.18 / librime 1.18 与 rime-ice；请先备份自己的 `%APPDATA%\Rime`。
 
@@ -101,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File .\hud\install.ps1
 Windows 的 Ctrl+空格 默认在**同语言多个输入法间切换**。如果系统里同时有「微软拼音 + 小狼毫」，Ctrl+空格 会把输入法切到默认的微软拼音，而不是切小狼毫的中/英。本仓库采用：
 
 1. 中文(简体，中国) 下**只保留小狼毫**（移除微软拼音）→ Ctrl+空格 直接切换小狼毫 中/英
-2. 语言列表保留 **英语(美国)** → Win+空格 在「小狼毫 ↔ ENG(ABC)」之间切换
+2. 若 Win+空格 要留给其它工具（如 WinRust 聚焦搜索），语言列表只保留 中文(简体，中国) 的小狼毫即可（见 scripts/remove_en_us.ps1）；英文用 Ctrl+空格 在小狼毫内部切
 
 `scripts/remove_ms_pinyin.ps1` 与 `scripts/add_en_us.ps1` 可做这两步；运行前先：
 

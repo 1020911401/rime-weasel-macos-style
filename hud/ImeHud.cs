@@ -199,6 +199,8 @@ namespace RimeImeHud
         static extern IntPtr GetModuleHandle(string lpModuleName);
         [DllImport("user32.dll")]
         static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("kernel32.dll")]
         static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -291,14 +293,6 @@ namespace RimeImeHud
             keybd_event(0x11, 0, 2, UIntPtr.Zero);
         }
 
-        void SendWinSpace()
-        {
-            keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-            keybd_event(0x20, 0, 0, UIntPtr.Zero);
-            keybd_event(0x20, 0, 2, UIntPtr.Zero);
-            keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-        }
-
         bool EvalCurrent(IntPtr hwnd, out bool chineseLayout, out bool englishLayout, out bool native)
         {
             chineseLayout = englishLayout = false; native = true;
@@ -341,7 +335,8 @@ namespace RimeImeHud
                 {
                     if (englishLayout)
                     {
-                        SendWinSpace();
+                        // 不再使用 Win+Space（留给 WinRust）；直接给前台窗口发输入语言切换请求回 zh-CN
+                        PostMessage(hwnd, 0x0050, IntPtr.Zero, new IntPtr(0x08040804));
                         fixHwnd = hwnd; fixWantChinese = true; fixStage = 0;
                         fixTimer.Interval = 280; fixTimer.Stop(); fixTimer.Start();
                     }
@@ -369,9 +364,8 @@ namespace RimeImeHud
                     {
                         if (fixStage == 0)
                         {
-                            // Win+Space 没切过去，再试一次
                             fixStage = 1;
-                            SendWinSpace();
+                            PostMessage(hwnd, 0x0050, IntPtr.Zero, new IntPtr(0x08040804));
                             fixTimer.Start();
                         }
                         return;
