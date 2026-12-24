@@ -78,7 +78,7 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
 - 联想候选占位时按 `←/→/Home/End/Enter/Shift+Enter/Shift+空格` 会先清掉联想占位并放行给应用（微信里移动光标/换行/发送不会被输入法吞掉），只有数字 1-5 或 Tab 才选联想词
 - 联想占位清理：`pred_pre.lua`（挂在 processor 第 0 位，早于 predictor）在每次组合清空/失焦/选完联想词时先关 `prediction` 选项，只在真实中文上屏的那次打开，避免留下「零长度联想占位」空窗（表现为只有 ‸ 与小状态图标的一条小窗，会吞掉微信里的方向键/Shift+Enter）
-- 联想输入：已接 `predictor` / `predict_translator`（`switches` 里 `prediction`；`predictor/max_candidates: 5`、`max_iterations: 1` 单步联想）。行为（`grid_nav.lua` + `grid_pad.lua` 的 pred_allow/pred_shown 令牌控制）：刚切到中文/聚焦/清空时**不显示**陈旧联想；只有真实打字选词上屏后才显示一次下一词候选；选中联想词后不会接着联想，要等重新打字上屏后再开启。`grid_nav.lua` 的 `commit_idx` / 空格分支处理了「联想态 select 后仍 composing」，避免误把下一词一起上屏。需要 `predict.db`（见安装步骤）。
+- 联想输入：已接 `predictor` / `predict_translator`（`switches` 里用户开关 `prediction_pref`（关闭联想/开启联想，默认开；关闭时不弹提示也不生成联想）、内部 `prediction` 仅在真实中文上屏瞬间打开；`predictor/max_candidates: 5`、`max_iterations: 1` 单步联想）。行为（`grid_nav.lua` + `grid_pad.lua` 的 pred_allow/pred_shown 令牌控制）：刚切到中文/聚焦/清空时**不显示**陈旧联想；只有真实打字选词上屏后才显示一次下一词候选；选中联想词后不会接着联想，要等重新打字上屏后再开启。`grid_nav.lua` 的 `commit_idx` / 空格分支处理了「联想态 select 后仍 composing」，避免误把下一词一起上屏。需要 `predict.db`（见安装步骤）。
 - Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。
 
 ## 切换 HUD 与图标
@@ -91,7 +91,6 @@ powershell -ExecutionPolicy Bypass -File .\hud\install.ps1
 
 - 单实例 WinForms，无托盘、无控制台，自启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RimeImeHud`
 - 触发：
-  - `Win+空格` 切到英语键盘（en-US）：居中显示 `abc` / `ABC`
   - `Ctrl+空格` 切换小狼毫中文/英文模式：`中` ↔ `abc` / `ABC`
   - 中文 ↔ 英文 由 `WM_IME_CONTROL / IMC_GETCONVERSIONMODE` 的 `IME_CMODE_NATIVE` 位读取真实状态（读不到时回退到 tail `rime.weasel.INFO` 的 `updated option: ascii_mode`）
   - Caps Lock 打开时英文显示 `ABC`，关闭显示 `abc`
@@ -115,6 +114,8 @@ Get-WinUserLanguageList | Export-Clixml "$env:USERPROFILE\Desktop\langlist_backu
 
 ### 图标
 
+- 通过 `schema/icon` / `schema/ascii_icon` 指向 `%APPDATA%\Rime\icons\ime_zh.ico`、`ime_en.ico`；语言文字栏/托盘状态图标显示深色圆角「中」/「A」
+
 `schema/icon` 与 `schema/ascii_icon` 指向 `%APPDATA%\Rime\icons\ime_zh.ico` / `ime_en.ico`（尺寸 16–64px，深色圆角底 + 白字「中」/「A」）。修改配色可改 `tools/MakeIcons.cs` 后重新运行：
 ```bat
 csc /nologo /target:exe /out:MakeIcons.exe /r:System.Drawing.dll MakeIcons.cs
@@ -133,11 +134,14 @@ powershell -ExecutionPolicy Bypass -File .\voice\install.ps1
 - 离线 SAPI 准确率一般（适合短句/词），如果追求手机输入法级听写准确率，需要再接在线 ASR（讯飞/OpenAI Whisper 等，需要 API Key）；这台 Xeon X5550 无 AVX2，本地 whisper 速度也不划算
 - 代码在 `voice/VoiceInput.cs`，热键里的 `Keys.V` 可改；安装脚本会写入 `HKCU\...\Run\RimeVoiceInput` 开机自启
 
+- 中文联想候选会用 OpenCC `t2s` 繁转简（原 predict.db 为繁体语料），上屏也是简体；清空/失焦/选完联想后由 `pred_pre.lua` 关闭 prediction，避免残留零长度占位吞掉微信的 `←/→`、`Shift+Enter` 等键
+- 个性词库 `english_user.txt` 采用 14 天半衰期时间衰减：长期不用的词权重降到 15% 下限
+
 ### 按应用自动切换输入法（多次手动切换学习）
 
-- ImeHud 会记录**你在同一应用窗口里手动切换中/英**的事件（`Ctrl+空格` 切小狼毫 / `Win+空格` 切 ENG，HUD 检测到状态变化时算一次），存入 `%APPDATA%\RimeImeHudpp_prefs.txt`（每 app 保留最近 6 次，如 `hermes=en,zh,en`）
+- ImeHud 会记录**你在同一应用窗口里手动切换中/英**的事件（`Ctrl+空格` 切小狼毫中/英，HUD 检测到状态变化时算一次；不再使用 Win+空格），存入 `%APPDATA%\RimeImeHudpp_prefs.txt`（每 app 保留最近 6 次，如 `hermes=en,zh,en`）
 - **不是首次就记**：最近 6 次里同一状态至少出现 **3 次且严格多于另一状态** 才建立该 app 偏好；平手/不足不自动切
-- **只在鼠标左键点击聚焦应用时触发**：全局低级鼠标钩子，左键按下 ~150ms 后取前台窗口进程名；若该 app 已有偏好且当前中/英状态不同，则自动切换（中文↔英文用和 Ctrl+Space 等效的 conversion mode 切换；若当前是 ENG 键盘且偏好中文，发 Win+Space 切回小狼毫再校正；自动切换期间 1.8s 不计入学习）
+- **只在鼠标左键点击聚焦应用时触发**：全局低级鼠标钩子，左键按下 ~150ms 后取前台窗口进程名；若该 app 已有偏好且当前中/英状态不同，则自动切换（全部用和 Ctrl+Space 等效的 conversion mode 切换，不再占用/模拟 Win+空格；自动切换期间 1.8s 不计入学习）
 - Alt+Tab/程序切前台不触发；自动切换走现有 HUD 提示（中/abc/ABC）
 - 要清空某个 app 的偏好直接删 `app_prefs.txt` 对应行或删文件后重启 HUD
 
@@ -151,7 +155,7 @@ powershell -ExecutionPolicy Bypass -File .\english\install.ps1
 - 输入英文前缀（≥2 字母）弹出候选条（最多 5 个，来自 `%APPDATA%\RimeImeHud\english_words.txt`，约 4 万词，OpenSubtitles 词频 + Google 1 万词加权排序）
 - `Tab` 采纳当前候选补全后缀；`↑/↓` 切换候选；`Esc` / 空格 / 标点 / 回车 / 鼠标点击关闭；保持你敲的大小写风格（全小写、首字母大写、全大写）
 - **代码/终端默认不启用**：排除名单在 `%APPDATA%\RimeImeHud\english_exclude.txt`（默认含 windowsterminal/wt/cmd/powershell/code/cursor/devenv/idea64/pycharm64/…），可按需增删
-- - 英文 bigram 排序：`english_bigrams.txt`（150,000 条高频词对，来自 Google 2-word ngram 数据，`w1	w2	count`），输入当前词前会看上一个已输入的词，如 `thank → yo` 优先 you，`good → mo` 优先 morning；无 bigram 时退回词频/个人学习排序
+- 英文 bigram 排序：`english_bigrams.txt`（150,000 条高频词对，来自 Google 2-word ngram 数据，`w1	w2	count`），输入当前词前会看上一个已输入的词，如 `thank → yo` 优先 you，`good → mo` 优先 morning；无 bigram 时退回词频/个人学习排序
 - 个性化学习：`Tab` 采纳的候选、以及打完整并上屏的已知英文词会记录到 `%APPDATA%\RimeImeHud\english_user.txt`（`word=次数`），同一优先级下会优先出你常用的词
 - 仅做英文**词前缀补全**，不做自动大写/自动更正；自动切换中英文仍由 ImeHud 的按 app 习惯逻辑负责
 
