@@ -136,6 +136,7 @@ namespace RimeEnglishSuggest
         List<KeyValuePair<string, double>> words = new List<KeyValuePair<string, double>>();
         Dictionary<string, double> wordScores = new Dictionary<string, double>();
         Dictionary<string, int> userWords = new Dictionary<string, int>();
+        Dictionary<string, long> userLast = new Dictionary<string, long>();
         Dictionary<string, double> bigramBonus = new Dictionary<string, double>();
         double maxBigramLog = 1.0;
         string lastWord = "";
@@ -241,6 +242,16 @@ namespace RimeEnglishSuggest
             return bigramBonus.TryGetValue(prev + "\u0001" + word, out v) ? (0.05 + v) : 0.0;
         }
 
+        double UserBoost(string w)
+        {
+            int c; long last;
+            if (!userWords.TryGetValue(w, out c)) return 1.0;
+            if (!userLast.TryGetValue(w, out last) || last <= 0) return 1.0 + 1.5 * c;
+            double days = ((DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds - last) / 86400.0;
+            double decay = Math.Exp(-days / 14.0);
+            if (decay < 0.15) decay = 0.15;
+            return 1.0 + 1.5 * c * decay;
+        }
         void LoadUser()
         {
             try
@@ -251,8 +262,14 @@ namespace RimeEnglishSuggest
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
                     string w = line.Substring(0, eq).Trim().ToLowerInvariant();
-                    int c;
-                    if (w.Length >= 2 && int.TryParse(line.Substring(eq + 1).Trim(), out c)) userWords[w] = c;
+                    string[] cv = line.Substring(eq + 1).Trim().Split('|');
+                    int c; long last = 0;
+                    if (w.Length >= 2 && int.TryParse(cv[0], out c))
+                    {
+                        userWords[w] = c;
+                        if (cv.Length > 1) long.TryParse(cv[1], out last);
+                        userLast[w] = last;
+                    }
                 }
             }
             catch { }
@@ -267,8 +284,13 @@ namespace RimeEnglishSuggest
                 userWords.TryGetValue(w, out c);
                 c = Math.Min(99, c + 1);
                 userWords[w] = c;
+                userLast[w] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
                 List<string> lines = new List<string>();
-                foreach (KeyValuePair<string, int> kv in userWords) lines.Add(kv.Key + "=" + kv.Value);
+                foreach (KeyValuePair<string, int> kv in userWords)
+                {
+                    long lt; userLast.TryGetValue(kv.Key, out lt);
+                    lines.Add(kv.Key + "=" + kv.Value + "|" + lt);
+                }
                 File.WriteAllLines(userPath, lines.ToArray(), new UTF8Encoding(false));
             }
             catch { }
@@ -418,7 +440,7 @@ namespace RimeEnglishSuggest
                 if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
                 {
                     int uc; userWords.TryGetValue(w, out uc);
-                    cands.Add(new KeyValuePair<string, double>(w, kv.Value * (1.0 + 1.5 * uc) + GetBigramBonus(lastWord, w)));
+                    cands.Add(new KeyValuePair<string, double>(w, kv.Value * UserBoost(w) + GetBigramBonus(lastWord, w)));
                 }
             }
             foreach (KeyValuePair<string, int> kv in userWords)
@@ -426,7 +448,7 @@ namespace RimeEnglishSuggest
                 string w = kv.Key;
                 if (wordScores.ContainsKey(w)) continue;
                 if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
-                    cands.Add(new KeyValuePair<string, double>(w, 0.02 * (1.0 + 1.5 * kv.Value) + GetBigramBonus(lastWord, w)));
+                    cands.Add(new KeyValuePair<string, double>(w, 0.02 * UserBoost(w) + GetBigramBonus(lastWord, w)));
             }
             cands.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
             {
