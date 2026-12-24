@@ -133,7 +133,9 @@ namespace RimeEnglishSuggest
         [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public int type; [FieldOffset(8)] public KEYBDINPUT ki; }
 
         SugForm form = new SugForm();
-        List<string> words = new List<string>();
+        List<KeyValuePair<string, double>> words = new List<KeyValuePair<string, double>>();
+        Dictionary<string, double> wordScores = new Dictionary<string, double>();
+        Dictionary<string, int> userWords = new Dictionary<string, int>();
         List<string> shown = new List<string>();
         HashSet<string> exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string buffer = "";
@@ -145,7 +147,7 @@ namespace RimeEnglishSuggest
         IntPtr lastFg = IntPtr.Zero;
         bool englishNow = false, excludedNow = false;
         string dir;
-        string statePath;
+        string statePath, userPath;
         string wordPath, excludePath;
 
         public SugContext()
@@ -155,7 +157,9 @@ namespace RimeEnglishSuggest
             wordPath = Path.Combine(dir, "english_words.txt");
             excludePath = Path.Combine(dir, "english_exclude.txt");
             statePath = Path.Combine(dir, "state.txt");
+            userPath = Path.Combine(dir, "english_user.txt");
             LoadWords();
+            LoadUser();
             LoadExclude();
             timer.Interval = 150;
             timer.Tick += delegate { CheckForeground(); };
@@ -181,12 +185,52 @@ namespace RimeEnglishSuggest
                 }
                 if (File.Exists(wordPath))
                 {
+                    int i = 0;
                     foreach (string line in File.ReadAllLines(wordPath))
                     {
-                        string w = line.Trim().ToLowerInvariant();
-                        if (w.Length >= 2 && IsAsciiLetters(w)) words.Add(w);
+                        string[] parts = line.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length == 0) continue;
+                        string w = parts[0].ToLowerInvariant();
+                        if (w.Length < 2 || !IsAsciiLetters(w)) continue;
+                        double sc;
+                        if (parts.Length < 2 || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sc))
+                            sc = 1.0 / (++i + 10.0);
+                        words.Add(new KeyValuePair<string, double>(w, sc));
+                        wordScores[w] = sc;
                     }
                 }
+            }
+            catch { }
+        }
+        void LoadUser()
+        {
+            try
+            {
+                if (!File.Exists(userPath)) return;
+                foreach (string line in File.ReadAllLines(userPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string w = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    int c;
+                    if (w.Length >= 2 && int.TryParse(line.Substring(eq + 1).Trim(), out c)) userWords[w] = c;
+                }
+            }
+            catch { }
+        }
+        void RecordUser(string w)
+        {
+            try
+            {
+                w = (w ?? "").ToLowerInvariant();
+                if (w.Length < 2 || !IsAsciiLetters(w)) return;
+                int c;
+                userWords.TryGetValue(w, out c);
+                c = Math.Min(99, c + 1);
+                userWords[w] = c;
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, int> kv in userWords) lines.Add(kv.Key + "=" + kv.Value);
+                File.WriteAllLines(userPath, lines.ToArray(), new UTF8Encoding(false));
             }
             catch { }
         }
@@ -328,14 +372,30 @@ namespace RimeEnglishSuggest
             shown.Clear();
             if (buffer.Length < 2) { if (form.Visible) form.Hide(); return; }
             string low = buffer.ToLowerInvariant();
-            foreach (string w in words)
+            List<KeyValuePair<string, double>> cands = new List<KeyValuePair<string, double>>();
+            foreach (KeyValuePair<string, double> kv in words)
             {
+                string w = kv.Key;
                 if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
                 {
-                    shown.Add(ApplyCase(w, buffer));
-                    if (shown.Count >= 5) break;
+                    int uc; userWords.TryGetValue(w, out uc);
+                    cands.Add(new KeyValuePair<string, double>(w, kv.Value * (1.0 + 1.5 * uc)));
                 }
             }
+            foreach (KeyValuePair<string, int> kv in userWords)
+            {
+                string w = kv.Key;
+                if (wordScores.ContainsKey(w)) continue;
+                if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
+                    cands.Add(new KeyValuePair<string, double>(w, 0.02 * (1.0 + 1.5 * kv.Value)));
+            }
+            cands.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
+            {
+                int c = b.Value.CompareTo(a.Value);
+                return c != 0 ? c : string.CompareOrdinal(a.Key, b.Key);
+            });
+            for (int i = 0; i < cands.Count && shown.Count < 5; i++)
+                shown.Add(ApplyCase(cands[i].Key, buffer));
             if (shown.Count == 0) { if (form.Visible) form.Hide(); return; }
             selected = 0;
             form.UpdateList(shown, selected, CaretX(), CaretY());
@@ -382,7 +442,10 @@ namespace RimeEnglishSuggest
                             string typedLower = buffer.ToLowerInvariant();
                             string pickLower = pick.ToLowerInvariant();
                             if (pickLower.Length > typedLower.Length && pickLower.StartsWith(typedLower, StringComparison.Ordinal))
+                            {
                                 SendSuffix(pick.Substring(buffer.Length));
+                                RecordUser(pickLower);
+                            }
                             ignoreUntil = DateTime.Now.AddMilliseconds(120);
                             HideAll();
                             return (IntPtr)1;
@@ -429,6 +492,11 @@ namespace RimeEnglishSuggest
                     }
                     else if (vk == 0x20 || vk == 0x0D || (vk >= 0x30 && vk <= 0x39) || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF))
                     {
+                        if (buffer.Length >= 2)
+                        {
+                            string bw = buffer.ToLowerInvariant();
+                            if (wordScores.ContainsKey(bw) || userWords.ContainsKey(bw)) RecordUser(bw);
+                        }
                         if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
                     }
                     else if (vk == 0x25 || vk == 0x27 || vk == 0x24 || vk == 0x23 || vk == 0x2E) // arrows/home/end/delete

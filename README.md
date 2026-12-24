@@ -146,9 +146,10 @@ powershell -ExecutionPolicy Bypass -File .\english\install.ps1
 ```
 
 - 仅在**英文模式**（Ctrl+Space 切到小狼毫英文 / 或 ENG 键盘）且当前 app 不在排除名单时生效
-- 输入英文前缀（≥2 字母）弹出候选条（最多 5 个，来自 `%APPDATA%\RimeImeHud\english_words.txt`，约 9900 常用词按词频排序）
+- 输入英文前缀（≥2 字母）弹出候选条（最多 5 个，来自 `%APPDATA%\RimeImeHud\english_words.txt`，约 4 万词，OpenSubtitles 词频 + Google 1 万词加权排序）
 - `Tab` 采纳当前候选补全后缀；`↑/↓` 切换候选；`Esc` / 空格 / 标点 / 回车 / 鼠标点击关闭；保持你敲的大小写风格（全小写、首字母大写、全大写）
 - **代码/终端默认不启用**：排除名单在 `%APPDATA%\RimeImeHud\english_exclude.txt`（默认含 windowsterminal/wt/cmd/powershell/code/cursor/devenv/idea64/pycharm64/…），可按需增删
+- - 个性化学习：`Tab` 采纳的候选、以及打完整并上屏的已知英文词会记录到 `%APPDATA%\RimeImeHud\english_user.txt`（`word=次数`），同一优先级下会优先出你常用的词
 - 仅做英文**词前缀补全**，不做自动大写/自动更正；自动切换中英文仍由 ImeHud 的按 app 习惯逻辑负责
 
 ## 许可
