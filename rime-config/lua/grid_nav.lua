@@ -65,13 +65,41 @@ local function init(env)
         end
         c:set_property("pred_allow", is_pred and "0" or "1")
         c:set_property("pred_shown", "0")
+        -- 联想上下文：记录最近上屏的中文（pred_ctx 最近 6 字，pred_w1/pred_w2 最近两个词），
+        -- 并把上屏的中文词追加到 zh_history.txt 供个人联想统计（grid_pad.lua 读取）
+        local txt = nil
+        if cand then pcall(function() txt = cand.text end) end
+        local has_cjk = txt and txt ~= "" and txt:match("[\228-\233][\128-\191][\128-\191]") ~= nil
+        if has_cjk then
+          local ctx = ""
+          pcall(function() ctx = c:get_property("pred_ctx") or "" end)
+          ctx = ctx .. txt
+          local chars = {}
+          for ch in ctx:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+          while #chars > 6 do table.remove(chars, 1) end
+          c:set_property("pred_ctx", table.concat(chars))
+          local w1 = ""
+          pcall(function() w1 = c:get_property("pred_w1") or "" end)
+          c:set_property("pred_w2", w1)
+          c:set_property("pred_w1", txt)
+          pcall(function()
+            local dir = (os.getenv("APPDATA") or "") .. "/RimeImeHud/"
+            local f = io.open(dir .. "zh_history.txt", "a")
+            if f then f:write(txt, "\n"); f:close() end
+          end)
+        else
+          c:set_property("pred_ctx", "")
+          c:set_property("pred_w1", "")
+          c:set_property("pred_w2", "")
+        end
         local want = "0"
-        if not is_pred then
+        if (not is_pred) and has_cjk then
           local ascii = false
           pcall(function() ascii = c:get_option("ascii_mode") end)
           if not ascii then want = "1" end
         end
         c:set_property("pred_want", want)
+        if want ~= "1" then c:set_property("pred_active", "0") end
       end)
       local ps = env.engine.schema and env.engine.schema.page_size or 0
       if ps >= PS_BIG then
@@ -106,11 +134,25 @@ local function processor(key, env)
   -- 联想候选态：光标/换行/发送类按键不拦截，关掉联想占位后交还给应用
   local predMode = false
   pcall(function() predMode = seg:has_tag("prediction") end)
+  if not predMode then
+    -- 联想占位段没有 tag（Weasel 0.18 的 lua 不能写 seg.tags），看候选类型识别
+    pcall(function()
+      local c0 = seg:get_candidate_at(0)
+      if c0 then
+        local ok, tp = pcall(function() return c0.type end)
+        if ok and tp == "prediction" then predMode = true end
+      end
+    end)
+  end
   if predMode then
     if repr == "Left" or repr == "Right" or repr == "Home" or repr == "End"
        or repr == "Return" or repr == "KP_Enter" or repr == "Shift+Return"
        or repr == "Shift+space" or repr == "Control+Return" then
-      pcall(function() ctx:set_option("prediction", false); ctx:clear() end)
+      pcall(function()
+        ctx:set_option("prediction", false)
+        ctx:clear()
+        ctx:set_property("pred_active", "0")
+      end)
       return 2
     end
   end

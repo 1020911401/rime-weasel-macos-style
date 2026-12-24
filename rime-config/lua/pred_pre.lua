@@ -1,8 +1,25 @@
--- 被 librime-predict 的 predictor 更早初始化（engine/processors 第 0 位），
--- 这样它的 update_notifier 回调会早于 Predictor 执行：
---  * 刚上屏真实中文词（pred_want=1）时，先打开 prediction 选项，让 Predictor 生成联想候选；
---  * 其余组合清空/失焦/选完联想词时，先把 prediction 关掉，Predictor 就不会留下零长度的联想占位
---    （否则 Weasel 会显示一个只有 ‸ 和状态图标的小空窗，并吞掉微信里的方向键/Shift+Enter）。
+-- 联想占位处理（lua_processor@*pred_pre，挂在 processors 最前）：
+--  * 中文上屏后（grid_nav.commit_notifier 置 pred_want=1）：自己造一个零长度预测段
+--    （tags 必须含 placeholder，否则 Compose 的 Trim 会把它删掉；tags 赋值要用 map 形式
+--     { prediction = true, placeholder = true }，数组形式在 Weasel 0.18 的 librime-lua 报 invalid key to 'next'），
+--    再调 env.engine:compose(ctx) 让引擎翻译这个段 → pred_zh.lua 出候选；
+--  * 联想占位时按 BackSpace / Esc：清掉联想并吃掉这次按键（不删除已上屏的内容）。
+local function is_pred_seg(seg)
+  if not seg then return false end
+  local ok, has = pcall(function() return seg:has_tag("prediction") end)
+  if ok and has then return true end
+  local st, en = -1, -1
+  pcall(function() st = seg.start; en = seg._end end)
+  if st == 0 and en == 0 then
+    local ok2, c0 = pcall(function() return seg:get_candidate_at(0) end)
+    if ok2 and c0 then
+      local ok3, tp = pcall(function() return c0.type end)
+      if ok3 and tp == "prediction" then return true end
+    end
+  end
+  return false
+end
+
 local function init(env)
   local ctx = env.engine.context
   local ok, hooked = pcall(function() return ctx:get_property("pred_pre_hook") end)
@@ -12,24 +29,43 @@ local function init(env)
     ctx.update_notifier:connect(function(c)
       local want = ""
       pcall(function() want = c:get_property("pred_want") or "" end)
-      local pref = true
+      if want ~= "1" then return end
+      pcall(function() c:set_property("pred_want", "0") end)
+      if c:is_composing() then return end
+      local pref = false
       pcall(function() pref = c:get_option("prediction_pref") end)
-      if want == "1" and pref then
-        pcall(function() c:set_property("pred_want", "0") end)
-        pcall(function()
-          if not c:get_option("prediction") then c:set_option("prediction", true) end
-        end)
-      elseif c.input == "" and not c:is_composing() then
-        pcall(function()
-          c:set_property("pred_want", "0")
-          if c:get_option("prediction") then c:set_option("prediction", false) end
-        end)
-      end
+      local ascii = false
+      pcall(function() ascii = c:get_option("ascii_mode") end)
+      if not pref or ascii then return end
+      pcall(function()
+        local comp = c.composition
+        if not comp or not comp:empty() then return end
+        c:set_property("pred_active", "1")
+        c:set_property("pred_allow", "1")
+        c:set_property("pred_shown", "0")
+        local seg = Segment(0, 0)
+        seg.tags = { prediction = true, placeholder = true }
+        comp:push_back(seg)
+        env.engine:compose(c)
+      end)
     end)
   end)
 end
 
 local function processor(key, env)
+  local ctx = env.engine.context
+  local repr = key:repr()
+  local back = nil
+  pcall(function() back = ctx.composition:back() end)
+  if back and is_pred_seg(back) then
+    if repr == "BackSpace" or repr == "Escape" then
+      pcall(function()
+        ctx:clear()
+        ctx:set_property("pred_active", "0")
+      end)
+      return 1
+    end
+  end
   return 2
 end
 

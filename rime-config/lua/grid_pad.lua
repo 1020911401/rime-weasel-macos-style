@@ -3,7 +3,16 @@
 -- 使 Weasel 按 style/layout/max_width 换行时每行固定 5 个候选。
 -- TARGET=8（4 个汉字宽）、candidate_spacing=8、max_width=520：展开 5 列总宽约 447px；仅展开时补宽，单行自然紧凑。
 -- 影子候选（如 emoji 👋）的 comment 写不进去，就复制成普通 Candidate 再补。
+--
+-- 联想（prediction）候选在这里统一重排：
+--   1) 个人历史（%APPDATA%\RimeImeHud\zh_history.txt，最近 4000 个上屏词）里的
+--      「前两词 -> 下一词」「上一词 -> 下一词」优先；
+--   2) 词库搭配表（lua/pred_extra.txt，由 tools/build_pred_extra.py 从雾凇词库生成）：
+--      用最近上屏的 2~4 个字做前缀查表（考虑前面的输入，而不是只看最后一个词）；
+--   3) predict.db 自带的候选兜底；
+--   全部去重、过滤 emoji，最多 5 个。
 local TARGET = 8
+local PRED_LIMIT = 5
 local t2s = nil
 pcall(function() t2s = Opencc("t2s.json") end)
 
@@ -113,7 +122,11 @@ local function filter(input, env)
           if ctx then pcall(function() ctx:set_property("pred_shown", "1") end) end
         end
         local pc = to_simplified_candidate(cand)
-        yield(pad_on and pad_cand(pc) or pc)
+        -- 过滤 emoji 等非中文候选（emoji simplifier 会给联想词追加表情）
+        local t = pc.text or ""
+        if t:match("^[\228-\233][\128-\191][\128-\191]") then
+          yield(pad_on and pad_cand(pc) or pc)
+        end
       end
     else
       yield(pad_on and pad_cand(cand) or cand)

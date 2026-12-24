@@ -59,7 +59,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-all.ps1
    - `weasel.custom.yaml`
    - `lua/grid_nav.lua`、`lua/grid_pad.lua`
    - `icons/ime_zh.ico`、`icons/ime_en.ico`
-4. 下载联想词库 `predict.db`（约 7.5 MB）放到 `%APPDATA%\Rime\predict.db`：
+4. （可选，旧版 predictor 用；现在联想由 Lua 实现，不需要它）下载 `predict.db`（约 7.5 MB）放到 `%APPDATA%\Rime\predict.db`：
    ```powershell
    # 网络直连 GitHub 慢可用 gh-proxy 前缀
    curl.exe -L "https://github.com/rime/librime-predict/releases/download/data-1.0/predict.db" -o "$env:APPDATA\Rime\predict.db"
@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-all.ps1
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
 - 联想候选占位时按 `←/→/Home/End/Enter/Shift+Enter/Shift+空格` 会先清掉联想占位并放行给应用（微信里移动光标/换行/发送不会被输入法吞掉），只有数字 1-5 或 Tab 才选联想词
 - 联想占位清理：`pred_pre.lua`（挂在 processor 第 0 位，早于 predictor）在每次组合清空/失焦/选完联想词时先关 `prediction` 选项，只在真实中文上屏的那次打开，避免留下「零长度联想占位」空窗（表现为只有 ‸ 与小状态图标的一条小窗，会吞掉微信里的方向键/Shift+Enter）
-- 联想输入：已接 `predictor` / `predict_translator`（`switches` 里用户开关 `prediction_pref`（关闭联想/开启联想，默认开；关闭时不弹提示也不生成联想）、内部 `prediction` 仅在真实中文上屏瞬间打开；`predictor/max_candidates: 5`、`max_iterations: 1` 单步联想）。行为（`grid_nav.lua` + `grid_pad.lua` 的 pred_allow/pred_shown 令牌控制）：刚切到中文/聚焦/清空时**不显示**陈旧联想；只有真实打字选词上屏后才显示一次下一词候选；选中联想词后不会接着联想，要等重新打字上屏后再开启。`grid_nav.lua` 的 `commit_idx` / 空格分支处理了「联想态 select 后仍 composing」，避免误把下一词一起上屏。需要 `predict.db`（见安装步骤）。
+- 中文联想（自研 Lua，不再依赖 predict.db）：`lua/pred_pre.lua` 在中文上屏后造一个零长度预测段（tags `prediction/placeholder`，用 map 形式赋值）并 `env.engine:compose(ctx)` 让引擎翻译；`lua/pred_zh.lua` 翻译器按顺序给出候选：① 个人历史（`%APPDATA%\RimeImeHud\zh_history.txt`，最近 4000 个上屏词，「前两词→下一词」优先于「上一词→下一词」）② 词库搭配表 `lua/pred_extra.txt`（`tools/build_pred_extra.py` 从雾凇词库生成，用最近 1~4 个字做前缀查表，考虑前面的输入）——最多 5 个、去重、过滤 emoji；没有数据就不弹窗。联想态按 `1`-`5` 或 `Tab` 选词、`←/→/Enter` 等直接放行给应用、`BackSpace`/`Esc` 清掉联想；预测选完不连环联想。上屏的中文词会自动追加到 `RimeImeHud/zh_history.txt` 用于个人联想学习（删掉该文件即可重置）。
 - Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。
 
 ## 切换 HUD 与图标
