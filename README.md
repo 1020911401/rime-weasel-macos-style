@@ -164,7 +164,7 @@ powershell -ExecutionPolicy Bypass -File .\english\install.ps1
 
 - 仅在**英文模式**（Ctrl+Space 切到小狼毫英文 / 或 ENG 键盘）且当前 app 不在排除名单时生效
 - 输入英文前缀（≥2 字母）弹出候选条（最多 5 个，来自 `%APPDATA%\RimeImeHud\english_words.txt`，约 4 万词，OpenSubtitles 词频 + Google 1 万词加权排序）
-- `Tab` 采纳当前候选补全后缀；`↑/↓` 切换候选；`Esc` / 空格 / 标点 / 回车 / 鼠标点击关闭；保持你敲的大小写风格（全小写、首字母大写、全大写）
+- 选词方式和中文输入法一致：`1`-`5`（含小键盘）直接选第 n 个补全；鼠标悬停高亮、点击即选；`↑/↓` 移动高亮；`Tab` 采纳当前高亮项（IDE 风格）；`Esc` / 空格 / 标点 / 回车 / 点在别处关闭；保持你敲的大小写风格（全小写、首字母大写、全大写）
 - **代码/终端默认不启用**：排除名单在 `%APPDATA%\RimeImeHud\english_exclude.txt`（默认含 windowsterminal/wt/cmd/powershell/code/cursor/devenv/idea64/pycharm64/…），可按需增删
 - 英文 bigram 排序：`english_bigrams.txt`（150,000 条高频词对，来自 Google 2-word ngram 数据，`w1	w2	count`），输入当前词前会看上一个已输入的词，如 `thank → yo` 优先 you，`good → mo` 优先 morning；无 bigram 时退回词频/个人学习排序
 - 个性化学习：`Tab` 采纳的候选、以及打完整并上屏的已知英文词会记录到 `%APPDATA%\RimeImeHud\english_user.txt`（`word=次数`），同一优先级下会优先出你常用的词

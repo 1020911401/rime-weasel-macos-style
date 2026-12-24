@@ -7,6 +7,7 @@ if (-not (Test-Path $csc)) { throw "csc.exe not found: $csc" }
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
 Get-Process ImeHud -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 400
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\RimeImeHud'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item "$src\ImeHud.exe" "$dest\ImeHud.exe" -Force

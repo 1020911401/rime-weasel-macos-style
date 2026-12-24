@@ -6,6 +6,8 @@ if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\RimeEnglishSuggest'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
+Get-Process ImeEnglishSuggest -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 300
 Copy-Item "$src\ImeEnglishSuggest.exe" "$dest\ImeEnglishSuggest.exe" -Force
 Copy-Item "$src\EnglishSuggest.cs" "$dest\EnglishSuggest.cs" -Force
 Copy-Item "$src\english_words.txt" "$dest\english_words.txt" -Force
@@ -43,6 +45,5 @@ englishsuggest
 "@ | Set-Content -Path $ex -Encoding UTF8
 }
 Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'RimeEnglishSuggest' -Value "`"$dest\ImeEnglishSuggest.exe`""
-Get-Process ImeEnglishSuggest -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Process "$dest\ImeEnglishSuggest.exe"
 Write-Output "Installed: $dest\ImeEnglishSuggest.exe"

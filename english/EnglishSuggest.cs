@@ -32,6 +32,9 @@ namespace RimeEnglishSuggest
     {
         public List<string> Words = new List<string>();
         public int Selected = 0;
+        public event Action<int> Picked;
+        public event Action<int> SelectionChanged;
+        const int RowH = 26, Pad = 4;
         public SugForm()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -47,7 +50,8 @@ namespace RimeEnglishSuggest
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020; // NOACTIVATE | TOOLWINDOW | TRANSPARENT
+                // NOACTIVATE | TOOLWINDOW（不抢焦点，但窗口自己能接鼠标点击选词）
+                cp.ExStyle |= 0x08000000 | 0x00000080;
                 return cp;
             }
         }
@@ -61,7 +65,7 @@ namespace RimeEnglishSuggest
                 int maxW = 60;
                 foreach (string w in words) maxW = Math.Max(maxW, (int)g.MeasureString(w, f).Width);
                 int wd = Math.Max(110, maxW + 44);
-                int ht = Math.Max(1, words.Count) * 26 + 8;
+                int ht = Math.Max(1, words.Count) * RowH + Pad * 2;
                 Size = new Size(wd, ht);
                 Region = new Region(RoundRect(new Rectangle(0, 0, wd, ht), 8));
                 Rectangle scr = Screen.FromPoint(new Point(x, y)).WorkingArea;
@@ -92,10 +96,38 @@ namespace RimeEnglishSuggest
             {
                 for (int i = 0; i < Words.Count; i++)
                 {
-                    Rectangle row = new Rectangle(4, 4 + i * 26, Width - 8, 26);
+                    Rectangle row = new Rectangle(Pad, Pad + i * RowH, Width - Pad * 2, RowH);
                     if (i == Selected) { g.FillRectangle(hiBg, row); g.DrawString((i + 1) + "  " + Words[i], f, hiTx, row.X + 4, row.Y + 4); }
                     else { g.DrawString((i + 1) + "  " + Words[i], f, normal, row.X + 4, row.Y + 4); }
                 }
+            }
+        }
+        int RowAt(int y)
+        {
+            int i = (y - Pad) / RowH;
+            return (i >= 0 && i < Words.Count) ? i : -1;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int i = RowAt(e.Y);
+            if (i >= 0 && i != Selected)
+            {
+                Selected = i;
+                Invalidate();
+                Action<int> h = SelectionChanged;
+                if (h != null) h(i);
+            }
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            int i = RowAt(e.Y);
+            if (i >= 0)
+            {
+                Action<int> h = Picked;
+                if (h != null) h(i);
             }
         }
     }
@@ -103,8 +135,8 @@ namespace RimeEnglishSuggest
     class SugContext : ApplicationContext
     {
         delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
-        [StructLayout(LayoutKind.Sequential)]
-        struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)] struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)] struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr dwExtraInfo; }
         [StructLayout(LayoutKind.Sequential)]
         struct POINT { public int X; public int Y; }
         [StructLayout(LayoutKind.Sequential)]
@@ -173,6 +205,8 @@ namespace RimeEnglishSuggest
             try
             {
                 keyProc = KeyHook; mouseProc = MouseHook;
+                form.Picked += PickCandidate;
+                form.SelectionChanged += delegate(int i) { selected = i; };
                 IntPtr mod = GetModuleHandle(null);
                 keyHook = SetWindowsHookEx(13, keyProc, mod, 0);   // WH_KEYBOARD_LL
                 mouseHook = SetWindowsHookEx(14, mouseProc, mod, 0); // WH_MOUSE_LL
@@ -428,6 +462,23 @@ namespace RimeEnglishSuggest
             if (upper) return char.ToUpperInvariant(w[0]) + w.Substring(1);
             return w;
         }
+        // 采纳第 idx 个候选（数字键 / 鼠标点击 / Tab 都走这里）
+        void PickCandidate(int idx)
+        {
+            if (idx < 0 || idx >= shown.Count) return;
+            string pick = shown[idx];
+            string typedLower = buffer.ToLowerInvariant();
+            string pickLower = pick.ToLowerInvariant();
+            if (pickLower.Length > typedLower.Length && pickLower.StartsWith(typedLower, StringComparison.Ordinal))
+            {
+                SendSuffix(pick.Substring(buffer.Length));
+                RecordUser(pickLower);
+                lastWord = pickLower;
+            }
+            ignoreUntil = DateTime.Now.AddMilliseconds(150);
+            buffer = "";
+            HideAll();
+        }
         void UpdateSuggestions()
         {
             shown.Clear();
@@ -495,22 +546,11 @@ namespace RimeEnglishSuggest
                     KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                     int vk = (int)k.vkCode;
                     if (DateTime.Now < ignoreUntil || !englishNow || excludedNow) { }
-                    else if (vk == 0x09) // Tab
+                    else if (vk == 0x09) // Tab: 采纳当前高亮候选（可用 ↑↓ / 鼠标 / 数字先选）
                     {
                         if (Active)
                         {
-                            string pick = shown[selected];
-                            string typedLower = buffer.ToLowerInvariant();
-                            string pickLower = pick.ToLowerInvariant();
-                            if (pickLower.Length > typedLower.Length && pickLower.StartsWith(typedLower, StringComparison.Ordinal))
-                            {
-                                SendSuffix(pick.Substring(buffer.Length));
-                                RecordUser(pickLower);
-                                lastWord = pickLower;
-                            }
-                            ignoreUntil = DateTime.Now.AddMilliseconds(120);
-                            buffer = "";
-                            HideAll();
+                            PickCandidate(form.Selected);
                             return (IntPtr)1;
                         }
                     }
@@ -553,6 +593,21 @@ namespace RimeEnglishSuggest
                             UpdateSuggestions();
                         }
                     }
+                    else if ((vk >= 0x31 && vk <= 0x35) || (vk >= 0x61 && vk <= 0x65)) // 1-5 / 小键盘 1-5：像中文输入法那样按编号选候选
+                    {
+                        if (Active)
+                        {
+                            int idx = vk >= 0x61 ? vk - 0x61 : vk - 0x31;
+                            if (idx < shown.Count) { PickCandidate(idx); return (IntPtr)1; }
+                        }
+                        if (buffer.Length >= 2)
+                        {
+                            string bw = buffer.ToLowerInvariant();
+                            if (wordScores.ContainsKey(bw) || userWords.ContainsKey(bw)) RecordUser(bw);
+                            lastWord = bw;
+                        }
+                        if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
+                    }
                     else if (vk == 0x20 || vk == 0x0D || (vk >= 0x30 && vk <= 0x39) || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF))
                     {
                         if (buffer.Length >= 2)
@@ -579,6 +634,13 @@ namespace RimeEnglishSuggest
             {
                 if (nCode >= 0 && ((int)wParam == 0x0201 || (int)wParam == 0x0204)) // L/R button down
                 {
+                    if ((int)wParam == 0x0201 && form.Visible && shown.Count > 0)
+                    {
+                        // 点在候选窗上：交给 SugForm.OnMouseDown 选词，不要先关掉
+                        MSLLHOOKSTRUCT ms = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                        if (form.Bounds.Contains(new Point(ms.pt.X, ms.pt.Y)))
+                            return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+                    }
                     if (buffer.Length > 0 || form.Visible) { buffer = ""; if (form.Visible) form.Hide(); }
                 }
             }
