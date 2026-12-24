@@ -37,6 +37,21 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 
 ## 安装 Rime 配置
 
+### 新电脑一键安装（推荐）
+
+前提：这台电脑已装好 小狼毫 Weasel 0.18 和 雾凇拼音 rime-ice（能正常打中文）。然后在仓库根目录：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install-all.ps1
+```
+
+脚本会：备份 `%APPDATA%\Rime` → 复制本项目 custom yaml / `lua` / `icons` → 缺 `predict.db` 时自动下载 → `WeaselDeployer /deploy` 并重启 WeaselServer → 依次运行 `hud`、`voice`、`english` 三个 `install.ps1`（编译、装到 `%LOCALAPPDATA%\Programs\`、写开机自启、启动）。
+可选参数：`-SkipPredictDb`、`-SkipWeaselRestart`。万象语法模型 `wanxiang-lts-zh-hans.gram`、麦克风、移除微软拼音（Ctrl+空格 才直接切小狼毫中/英）仍按下面步骤手动处理。
+
+每台机器独立、不随仓库走的东西：`%APPDATA%\RimeImeHud\*`（按应用切换习惯 `app_prefs.txt`、个人英文词库 `english_user.txt`、状态 `state.txt` 等，程序首次运行会自动生成默认值）。
+
+### 手动安装（旧步骤）
+
 1. 备份：`xcopy /E /I /Y "%APPDATA%\Rime" "%APPDATA%\Rime.bak"`
 2. 把 `rime-config/` 下的内容复制进 `%APPDATA%\Rime\`（同名 `.custom.yaml` 按需合并，不要覆盖你已有的其它定制）：
    - `default.custom.yaml`
