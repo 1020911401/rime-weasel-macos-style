@@ -1,13 +1,15 @@
 -- 中文联想翻译器（lua_translator@*pred_zh）：
 -- 当 segment 带 prediction 标签（由 pred_pre.lua 在中文上屏后创建）时给出候选。
--- 候选来源与排序：
---   1) 个人历史（%APPDATA%\RimeImeHud\zh_history.txt，最近 4000 个上屏词）：
---      「前两词 -> 下一词」优先，其次「上一词 -> 下一词」；
---   2) 词库搭配表（lua/pred_extra.txt，tools/build_pred_extra.py 从雾凇词库生成）：
---      用最近上屏的 1~4 个字做前缀查表（先长后短），即考虑前面的输入；
--- 去重后最多 5 个（一页）。没有数据时不产生候选（不弹空窗）。
+-- 候选来源与排序（最多 5 个、去重、只中文）：
+--   1) 个人历史（%APPDATA%\RimeImeHud\zh_history.txt，最近 4000 个上屏词，权重 2）：
+--      「前两词 -> 下一词」优先于「上一词 -> 下一词」；
+--   2) 句子上下文：
+--      a. 现场历史（zh_history.txt）里最近 3~6 个字 -> 下一词（内存统计，权重 2）
+--      b. 导入语料统计 %APPDATA%\RimeImeHud\zh_ctx.txt（tools/import_corpus.py 生成，3~6 字前缀）
+--   3) 词库搭配表（lua/pred_extra.txt，tools/build_pred_extra.py 生成）：最近 1~4 字前缀
 local LIMIT = 5
 local extras = nil
+local ctxmap = nil
 local personal = nil
 
 local function appdata()
@@ -33,6 +35,25 @@ local function load_extras()
   return extras
 end
 
+local function load_ctx()
+  if ctxmap ~= nil then return ctxmap end
+  ctxmap = {}
+  pcall(function()
+    local f = io.open(appdata() .. "/RimeImeHud/zh_ctx.txt", "r")
+    if not f then return end
+    for line in f:lines() do
+      local pre, rest = line:match("^([^\t]+)\t(.+)$")
+      if pre and rest then
+        local list = {}
+        for w in rest:gmatch("[^|]+") do list[#list + 1] = w end
+        ctxmap[pre] = list
+      end
+    end
+    f:close()
+  end)
+  return ctxmap
+end
+
 local function read_lines(path, max_tail)
   local out = {}
   pcall(function()
@@ -52,13 +73,30 @@ local function read_lines(path, max_tail)
   return out
 end
 
--- 把一串「上屏词」序列累加到 bi/tri 统计；"__BRK__" 表示句子边界（重置前两词）
-local function add_sequence(lines, mult)
+local function utf8_len(s)
+  local n = 0
+  for _ in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do n = n + 1 end
+  return n
+end
+
+local function utf8_suffix(s, n)
+  local chars = {}
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+  local len = #chars
+  if len <= n then return table.concat(chars) end
+  return table.concat(chars, "", len - n + 1, len)
+end
+
+-- 把一串「上屏词」序列累加到 bi/tri 统计；"__BRK__" 表示句子边界（重置上下文）
+-- with_ctx=true 时同时统计「最近 3~6 个字 -> 下一词」的上下文表
+local function add_sequence(lines, mult, with_ctx)
   local p2, p1 = nil, nil
+  local buf = ""
   for i = 1, #lines do
     local w = lines[i]
     if w == "__BRK__" then
       p2, p1 = nil, nil
+      buf = ""
     else
       if p1 then
         local b = personal.bi[p1]
@@ -71,6 +109,21 @@ local function add_sequence(lines, mult)
           t[w] = (t[w] or 0) + mult
         end
       end
+      if with_ctx and buf ~= "" then
+        local bl = utf8_len(buf)
+        for L = 3, math.min(6, bl) do
+          local key = utf8_suffix(buf, L)
+          local t = personal.ctx[key]
+          if not t then t = {}; personal.ctx[key] = t end
+          t[w] = (t[w] or 0) + mult
+        end
+      end
+      -- 滚动保留最近 6 个字
+      local combined = buf .. w
+      while utf8_len(combined) > 6 do
+        combined = combined:gsub("^[%z\1-\127\194-\244][\128-\191]*", "", 1)
+      end
+      buf = combined
       p2, p1 = p1, w
     end
   end
@@ -78,10 +131,10 @@ end
 
 local function load_personal()
   if personal ~= nil then return personal end
-  personal = { bi = {}, tri = {} }
-  -- 现场历史（最近 4000 词）权重 2；导入的语料文件（zh_corpus.txt）权重 1
-  add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_history.txt", 4000), 2)
-  add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_corpus.txt", 400000), 1)
+  personal = { bi = {}, tri = {}, ctx = {} }
+  -- 只有实时上屏历史进入 personal 统计；导入语料只通过 zh_ctx.txt（3~6 字上下文）参与，
+  -- 避免语料里的日志/草稿把「上一词 -> 下一词」刷偏
+  add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_history.txt", 4000), 2, true)
   return personal
 end
 
@@ -127,6 +180,7 @@ end
 local function compute(pctx, w1, w2)
   local merged, seen = {}, {}
   local p = load_personal()
+  -- 1) 个人历史：前两词 -> 下一词，再上一词 -> 下一词
   if w2 ~= "" and w1 ~= "" then
     local t = p.tri[w2 .. "\1" .. w1]
     if t then add_list(merged, seen, sorted_keys(t)) end
@@ -135,14 +189,25 @@ local function compute(pctx, w1, w2)
     local b = p.bi[w1]
     if b then add_list(merged, seen, sorted_keys(b)) end
   end
-  local ex = load_extras()
-  if pctx ~= "" then
-    local chars = utf8_chars(pctx)
-    for n = math.min(4, #chars), 1, -1 do
+  -- 2) 句子上下文：用最近 3~6 个字查表（先长后短；现场历史优先，其次导入语料）
+  local chars = utf8_chars(pctx)
+  local cm = nil
+  if #chars >= 3 then
+    cm = load_ctx()
+    for n = math.min(6, #chars), 3, -1 do
       local pre = table.concat(chars, "", #chars - n + 1, #chars)
-      add_list(merged, seen, ex[pre])
+      local t = p.ctx[pre]
+      if t then add_list(merged, seen, sorted_keys(t)) end
+      add_list(merged, seen, cm[pre])
     end
-  elseif w1 ~= "" then
+  end
+  -- 3) 词库搭配：最近 1~4 个字做前缀
+  local ex = load_extras()
+  for n = math.min(4, #chars), 1, -1 do
+    local pre = table.concat(chars, "", #chars - n + 1, #chars)
+    add_list(merged, seen, ex[pre])
+  end
+  if #chars == 0 and w1 ~= "" then
     add_list(merged, seen, ex[w1])
   end
   return merged

@@ -100,12 +100,14 @@ def collect(paths):
 def main():
     args = sys.argv[1:]
     out_path = os.path.join(os.environ.get("APPDATA", ""), "RimeImeHud", "zh_corpus.txt")
+    ctx_path = os.path.join(os.path.dirname(out_path), "zh_ctx.txt")
     max_tokens = 300000
     paths = []
     i = 0
     while i < len(args):
         if args[i] == "--out" and i + 1 < len(args):
             out_path = args[i + 1]
+            ctx_path = os.path.join(os.path.dirname(out_path), "zh_ctx.txt")
             i += 2
         elif args[i] == "--max-tokens" and i + 1 < len(args):
             max_tokens = int(args[i + 1])
@@ -143,6 +145,29 @@ def main():
     words = [t for t in clean if t != "__BRK__"]
     print("files=%d tokens=%d words=%d unique=%d -> %s" % (
         len(files), len(clean), len(words), len(set(words)), out_path))
+
+    # 句子级上下文统计：用前面 3~6 个字（跨词）预测下一个词，写到 zh_ctx.txt
+    ctx = collections.defaultdict(dict)
+    buf = ""
+    for t in clean:
+        if t == "__BRK__":
+            buf = ""
+            continue
+        for L in range(3, min(6, len(buf)) + 1):
+            key = buf[-L:]
+            d = ctx[key]
+            d[t] = d.get(t, 0) + 1
+        buf = (buf + t)[-6:]
+    lines = []
+    for key, d in ctx.items():
+        if sum(d.values()) < 2:
+            continue
+        top = sorted(d.items(), key=lambda kv: -kv[1])[:4]
+        lines.append(key + "\t" + "|".join(w for w, _ in top))
+    lines.sort()
+    with open(ctx_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("ctx keys=%d kept=%d bytes=%d -> %s" % (len(ctx), len(lines), os.path.getsize(ctx_path), ctx_path))
     print("sample:", " ".join(clean[:40]))
     return 0
 
