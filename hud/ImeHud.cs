@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Text;
@@ -169,6 +171,238 @@ namespace RimeImeHud
         DateTime lastLogCheck = DateTime.MinValue;
         const string AsciiToken = "updated option: ascii_mode";
 
+        // ---------- 按应用的输入习惯学习（多次手动切换才生效）+ 左键点击聚焦自动切换 ----------
+        Dictionary<string, List<string>> appHist = new Dictionary<string, List<string>>();
+        string prefsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud");
+        string prefsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud", "app_prefs.txt");
+        DateTime ignoreLearnUntil = DateTime.MinValue;
+        bool lastChinese = true;
+        bool lastChineseValid = false;
+        System.Windows.Forms.Timer clickTimer = new System.Windows.Forms.Timer();
+        System.Windows.Forms.Timer fixTimer = new System.Windows.Forms.Timer();
+        int fixStage = 0;
+        IntPtr fixHwnd = IntPtr.Zero;
+        bool fixWantChinese = true;
+        delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        HookProc mouseProc;
+        IntPtr mouseHook = IntPtr.Zero;
+
+        [DllImport("user32.dll")]
+        static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll")]
+        static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")]
+        static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr GetModuleHandle(string lpModuleName);
+        [DllImport("user32.dll")]
+        static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [DllImport("kernel32.dll")]
+        static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder sb, ref uint size);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr h);
+
+        void LoadPrefs()
+        {
+            try
+            {
+                if (!File.Exists(prefsPath)) return;
+                foreach (string line in File.ReadAllLines(prefsPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string app = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string[] parts = line.Substring(eq + 1).Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                    appHist[app] = new List<string>(parts);
+                }
+            }
+            catch { }
+        }
+
+        void SavePrefs()
+        {
+            try
+            {
+                Directory.CreateDirectory(prefsDir);
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, List<string>> kv in appHist)
+                    lines.Add(kv.Key + "=" + string.Join(",", kv.Value.ToArray()));
+                File.WriteAllLines(prefsPath, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        static string GetProcessName(IntPtr hwnd)
+        {
+            try
+            {
+                uint pid;
+                GetWindowThreadProcessId(hwnd, out pid);
+                IntPtr h = OpenProcess(0x1000, false, pid);
+                if (h == IntPtr.Zero) return "";
+                try
+                {
+                    StringBuilder sb = new StringBuilder(1024);
+                    uint sz = (uint)sb.Capacity;
+                    if (QueryFullProcessImageName(h, 0, sb, ref sz))
+                        return Path.GetFileNameWithoutExtension(sb.ToString()).ToLowerInvariant();
+                }
+                finally { CloseHandle(h); }
+            }
+            catch { }
+            return "";
+        }
+
+        void RecordManual(string app, bool chinese)
+        {
+            if (string.IsNullOrEmpty(app) || app == "imehud") return;
+            List<string> h;
+            if (!appHist.TryGetValue(app, out h))
+            {
+                h = new List<string>();
+                appHist[app] = h;
+            }
+            h.Add(chinese ? "zh" : "en");
+            if (h.Count > 6) h.RemoveAt(0);
+            SavePrefs();
+        }
+
+        bool? GetPref(string app)
+        {
+            List<string> h;
+            if (string.IsNullOrEmpty(app) || !appHist.TryGetValue(app, out h)) return null;
+            int zh = 0, en = 0;
+            foreach (string x in h) { if (x == "zh") zh++; else if (x == "en") en++; }
+            if (zh < 3 && en < 3) return null;
+            if (zh > en) return true;
+            if (en > zh) return false;
+            return null; // 平手/不稳定 -> 不自动切
+        }
+
+        void SendCtrlSpace()
+        {
+            keybd_event(0x11, 0, 0, UIntPtr.Zero);
+            keybd_event(0x20, 0, 0, UIntPtr.Zero);
+            keybd_event(0x20, 0, 2, UIntPtr.Zero);
+            keybd_event(0x11, 0, 2, UIntPtr.Zero);
+        }
+
+        void SendWinSpace()
+        {
+            keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+            keybd_event(0x20, 0, 0, UIntPtr.Zero);
+            keybd_event(0x20, 0, 2, UIntPtr.Zero);
+            keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+        }
+
+        bool EvalCurrent(IntPtr hwnd, out bool chineseLayout, out bool englishLayout, out bool native)
+        {
+            chineseLayout = englishLayout = false; native = true;
+            if (hwnd == IntPtr.Zero) return false;
+            uint pid;
+            uint tid = GetWindowThreadProcessId(hwnd, out pid);
+            IntPtr hkl = GetKeyboardLayout(tid);
+            int primary = ((int)((long)hkl & 0xFFFF)) & 0x3FF;
+            chineseLayout = primary == 0x04;
+            englishLayout = primary == 0x09;
+            if (!chineseLayout && !englishLayout) return false;
+            int mode;
+            bool modeOk = QueryConvertMode(hwnd, out mode);
+            if (englishLayout) native = false;
+            else if (modeOk) native = (mode & 1) != 0;
+            else native = lastChineseValid ? lastChinese : true;
+            return true;
+        }
+
+        void OnLeftClickFocus()
+        {
+            try
+            {
+                IntPtr hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero) return;
+                string app = GetProcessName(hwnd);
+                bool? pref = GetPref(app);
+                if (!pref.HasValue) return;
+                bool chineseLayout, englishLayout, native;
+                if (!EvalCurrent(hwnd, out chineseLayout, out englishLayout, out native)) return;
+                bool want = pref.Value;
+                if (native == want) return;
+                ignoreLearnUntil = DateTime.Now.AddMilliseconds(1800);
+                if (!want)
+                {
+                    // 目标英文：zh 布局下按 Ctrl+Space 切小狼毫中/英；已是 en-US 布局则本来就是英文
+                    if (chineseLayout && native) SendCtrlSpace();
+                }
+                else
+                {
+                    if (englishLayout)
+                    {
+                        SendWinSpace();
+                        fixHwnd = hwnd; fixWantChinese = true; fixStage = 0;
+                        fixTimer.Interval = 280; fixTimer.Stop(); fixTimer.Start();
+                    }
+                    else if (!native)
+                    {
+                        SendCtrlSpace();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        void FixTick()
+        {
+            fixTimer.Stop();
+            try
+            {
+                IntPtr hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero || hwnd != fixHwnd) return;
+                bool chineseLayout, englishLayout, native;
+                if (!EvalCurrent(hwnd, out chineseLayout, out englishLayout, out native)) return;
+                if (fixWantChinese)
+                {
+                    if (englishLayout)
+                    {
+                        if (fixStage == 0)
+                        {
+                            // Win+Space 没切过去，再试一次
+                            fixStage = 1;
+                            SendWinSpace();
+                            fixTimer.Start();
+                        }
+                        return;
+                    }
+                    if (!native && fixStage < 2)
+                    {
+                        fixStage = 2;
+                        ignoreLearnUntil = DateTime.Now.AddMilliseconds(1500);
+                        SendCtrlSpace();
+                    }
+                }
+                else if (chineseLayout && native)
+                {
+                    SendCtrlSpace();
+                }
+            }
+            catch { }
+        }
+
+        IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && (int)wParam == 0x0201) // WM_LBUTTONDOWN
+                {
+                    clickTimer.Stop();
+                    clickTimer.Start();
+                }
+            }
+            catch { }
+            return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+        }
+
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
 
@@ -212,6 +446,16 @@ namespace RimeImeHud
                 Preview();
                 return;
             }
+            LoadPrefs();
+            clickTimer.Interval = 150;
+            clickTimer.Tick += delegate { clickTimer.Stop(); OnLeftClickFocus(); };
+            fixTimer.Tick += delegate { FixTick(); };
+            try
+            {
+                mouseProc = MouseHookProc;
+                mouseHook = SetWindowsHookEx(14, mouseProc, GetModuleHandle(null), 0); // WH_MOUSE_LL
+            }
+            catch { }
             poll.Interval = 30;
             poll.Tick += delegate { Poll(); if ((DateTime.Now - lastLogCheck).TotalMilliseconds >= 100) { lastLogCheck = DateTime.Now; CheckRimeLog(); } };
             InitRimeLogState();
@@ -360,17 +604,26 @@ namespace RimeImeHud
                 label = "\u4e2d";
                 stateKey = 0;
             }
+            bool chinese = native;
             if (lastState == -1)
             {
                 // 启动后先静默记录当前状态，不弹 HUD
                 lastHwnd = hwnd;
                 lastState = stateKey;
                 lastLabel = label;
+                lastChinese = chinese;
+                lastChineseValid = true;
                 return;
             }
-            // label 变了（含 CapsLock 大小写切换）就弹；即使前台窗口刚短暂切换也照常提示
+            bool sameWindow = (hwnd == lastHwnd);
+            // label 变了（含 CapsLock 大小写切换）就弹；同一窗口内中英切换才计入该 app 的输入习惯
             if (stateKey != lastState || label != lastLabel)
             {
+                if (sameWindow && lastChineseValid && chinese != lastChinese && DateTime.Now > ignoreLearnUntil)
+                {
+                    string app = GetProcessName(hwnd);
+                    RecordManual(app, chinese);
+                }
                 lastState = stateKey;
                 lastLabel = label;
                 lastHwnd = hwnd;
@@ -380,6 +633,8 @@ namespace RimeImeHud
             {
                 lastHwnd = hwnd;
             }
+            lastChinese = chinese;
+            lastChineseValid = true;
         }
     }
 }

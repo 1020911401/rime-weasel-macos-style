@@ -131,6 +131,14 @@ powershell -ExecutionPolicy Bypass -File .\voice\install.ps1
 - 离线 SAPI 准确率一般（适合短句/词），如果追求手机输入法级听写准确率，需要再接在线 ASR（讯飞/OpenAI Whisper 等，需要 API Key）；这台 Xeon X5550 无 AVX2，本地 whisper 速度也不划算
 - 代码在 `voice/VoiceInput.cs`，热键里的 `Keys.V` 可改；安装脚本会写入 `HKCU\...\Run\RimeVoiceInput` 开机自启
 
+### 按应用自动切换输入法（多次手动切换学习）
+
+- ImeHud 会记录**你在同一应用窗口里手动切换中/英**的事件（`Ctrl+空格` 切小狼毫 / `Win+空格` 切 ENG，HUD 检测到状态变化时算一次），存入 `%APPDATA%\RimeImeHudpp_prefs.txt`（每 app 保留最近 6 次，如 `hermes=en,zh,en`）
+- **不是首次就记**：最近 6 次里同一状态至少出现 **3 次且严格多于另一状态** 才建立该 app 偏好；平手/不足不自动切
+- **只在鼠标左键点击聚焦应用时触发**：全局低级鼠标钩子，左键按下 ~150ms 后取前台窗口进程名；若该 app 已有偏好且当前中/英状态不同，则自动切换（中文↔英文用和 Ctrl+Space 等效的 conversion mode 切换；若当前是 ENG 键盘且偏好中文，发 Win+Space 切回小狼毫再校正；自动切换期间 1.8s 不计入学习）
+- Alt+Tab/程序切前台不触发；自动切换走现有 HUD 提示（中/abc/ABC）
+- 要清空某个 app 的偏好直接删 `app_prefs.txt` 对应行或删文件后重启 HUD
+
 ## 许可
 
 MIT
