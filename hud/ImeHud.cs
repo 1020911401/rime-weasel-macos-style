@@ -23,6 +23,14 @@ namespace RimeImeHud
         static void Main(string[] args)
         {
             bool created;
+            if (args.Length > 0 && args[0] == "--help")
+            {
+                try { SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new HelpPreviewContext());
+                return;
+            }
             _mutex = new Mutex(true, "RimeImeHud.SingleInstance", out created);
             if (!created) return;
             try { SetProcessDPIAware(); } catch { }
@@ -443,6 +451,7 @@ namespace RimeImeHud
                 return;
             }
             LoadPrefs();
+            SetupHelp();
             clickTimer.Interval = 150;
             clickTimer.Tick += delegate { clickTimer.Stop(); OnLeftClickFocus(); };
             fixTimer.Tick += delegate { FixTick(); };
@@ -456,6 +465,83 @@ namespace RimeImeHud
             poll.Tick += delegate { Poll(); if ((DateTime.Now - lastLogCheck).TotalMilliseconds >= 100) { lastLogCheck = DateTime.Now; CheckRimeLog(); } };
             InitRimeLogState();
             poll.Start();
+        }
+
+        // ---------- 快捷操作说明弹窗（Ctrl+Alt+H / 托盘图标） ----------
+        HelpForm help;
+        NotifyIcon tray;
+        HotkeyWindow hotkey;
+
+        void SetupHelp()
+        {
+            try { help = new HelpForm(); } catch { }
+            try
+            {
+                tray = new NotifyIcon();
+                tray.Icon = LoadTrayIcon();
+                tray.Text = "小狼毫输入法 · Ctrl+Alt+H 速查";
+                ContextMenuStrip menu = new ContextMenuStrip();
+                ToolStripMenuItem miHelp = new ToolStripMenuItem("输入法操作说明 (Ctrl+Alt+H)");
+                miHelp.Font = new Font(miHelp.Font, FontStyle.Bold);
+                miHelp.Click += delegate { ShowHelp(); };
+                ToolStripMenuItem miExit = new ToolStripMenuItem("退出");
+                miExit.Click += delegate { ExitApp(); };
+                menu.Items.Add(miHelp);
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(miExit);
+                tray.ContextMenuStrip = menu;
+                tray.DoubleClick += delegate { ShowHelp(); };
+                tray.Visible = true;
+            }
+            catch { }
+            try
+            {
+                hotkey = new HotkeyWindow();
+                hotkey.Pressed += delegate { ShowHelp(); };
+            }
+            catch { }
+        }
+
+        static Icon LoadTrayIcon()
+        {
+            try
+            {
+                string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rime", "icons", "ime_zh.ico");
+                if (File.Exists(p)) return new Icon(p, SystemInformation.SmallIconSize);
+            }
+            catch { }
+            return SystemIcons.Information;
+        }
+
+        void ShowHelp()
+        {
+            try
+            {
+                if (help == null) help = new HelpForm();
+                if (help.Visible) help.HideNow();
+                else help.ShowHelp(12000);
+            }
+            catch { }
+        }
+
+        void ExitApp()
+        {
+            try { if (help != null) help.HideNow(); } catch { }
+            try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
+            try { if (hotkey != null) { hotkey.Dispose(); hotkey = null; } } catch { }
+            ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
+                try { if (hotkey != null) { hotkey.Dispose(); hotkey = null; } } catch { }
+                try { if (help != null) { help.Dispose(); help = null; } } catch { }
+                try { if (mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; } } catch { }
+            }
+            base.Dispose(disposing);
         }
 
         void InitRimeLogState()

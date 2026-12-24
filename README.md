@@ -7,6 +7,7 @@
 - **联想输入**：上屏后自动给下一词候选（`librime-predict`；Weasel 0.18 的 `rime.dll` 已内置 `predictor` / `predict_translator`，需放 `predict.db`）
 - **超长输入保护**：拼音预编辑太长时只显示末尾 32 字符并前置 `…`；超长候选只截断显示（`candidate_abbreviate_length: 6`，实际上屏仍是完整词）
 - **语音输入（可选）**：`Ctrl+Alt+V` 开始/结束离线语音听写（Windows 自带中文 SAPI 识别器），识别结果直接输入当前光标处；需要可用的麦克风
+- **操作速查弹窗**：`Ctrl+Alt+H`（或任务栏托盘图标 →「输入法操作说明」，双击托盘图标也行）居中弹出深色圆角卡片，列出中英切换 / 选词 / 展开 / 翻页 / 英文补全 / 联想 / 语音全部热键；点任意处或再按热键关闭，12 秒自动消失
 - **切换图标**：把小狼毫语言栏/托盘里的默认图标换成 macOS 风格的深色圆角 `中` / `A` 图标（`rime-config/icons/`）
 - **Ctrl+空格**：`中` / `abc` 切换（通过移除微软拼音，让 Ctrl+Space 直接控制小狼毫中英模式）；**不再安装英语(美国)键盘、也不再占用 Win+空格**（留给 WinRust 聚焦搜索）
 
@@ -22,8 +23,9 @@ rime-config/                   复制到 %APPDATA%\Rime\ 的内容
   lua/grid_nav.lua             ↑↓ 展开/收起、方向键/数字导航（运行时切 Schema 实现 5↔20 个候选）
   lua/grid_pad.lua             等宽候选单元（comment 补 U+3000；4 字候选补零宽字符；影子候选重建）
   icons/ime_zh.ico, ime_en.ico macOS 风格深色圆角「中」/「A」图标
-hud/                           ImeHud 居中 HUD（C# / WinForms，.NET Framework 4.x）
-  ImeHud.cs
+hud/                           ImeHud 居中 HUD + 速查弹窗 + 托盘（C# / WinForms，.NET Framework 4.x）
+  ImeHud.cs                    切换 HUD / 按应用学习 / 托盘图标 / Ctrl+Alt+H 热键
+  HelpOverlay.cs               速查卡片 HelpForm、热键窗口 HotkeyWindow（--help 可单独预览）
   build.bat                    用系统自带 csc.exe 编译
   install.ps1                  编译、安装到 %LOCALAPPDATA%\Programs\RimeImeHud、开机自启并启动
 voice/                         语音听写（C# / System.Speech 离线 SAPI）
@@ -112,6 +114,14 @@ Get-WinUserLanguageList | Export-Clixml "$env:USERPROFILE\Desktop\langlist_backu
 ```
 
 需要恢复微软拼音时可在「设置 → 时间和语言 → 语言和区域 → 中文(简体，中国) → 语言选项 → 添加键盘」添加，或用备份的 xml 恢复。
+
+### 操作速查弹窗（Ctrl+Alt+H）
+
+- `Ctrl+Alt+H` 或托盘图标右键 →「输入法操作说明」（双击托盘图标同样触发）居中弹出速查卡片
+- 深色圆角卡片，分组列出：中文输入（中英切换 / 1-5 选词 / 空格 / ←→ / ↑ 展开 / 展开后 ↑↓ / Esc / v 模式）、英文与联想、语音、其他（翻页 / 点击候选）
+- 关闭：点卡片任意处、再按一次 `Ctrl+Alt+H`、或 12 秒后自动消失；卡片不抢焦点（`WS_EX_NOACTIVATE`），弹出时可直接继续打字
+- 单独预览：`ImeHud.exe --help`
+- 托盘图标 = `%APPDATA%\Rime\icons\ime_zh.ico`；托盘菜单还有「退出」
 
 ### 图标
 
