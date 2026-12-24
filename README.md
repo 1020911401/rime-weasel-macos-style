@@ -73,6 +73,7 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 
 - 标点、回车、数字、空格、点击候选等**任何方式上屏后都会自动收回单行**（`grid_nav.lua` 的 `commit_notifier` 钩子 + Esc/Backspace 分支；一次性 property 守卫避免重复连接）。
 - 展开/收起通过 `Engine:apply_schema(Schema("rime_ice_expand"/"rime_ice"))` 切 Schema（`Schema::page_size_` 是加载时缓存的，无法用 config 热改），代价是切换瞬间约 0.1 秒；常规打字 ~1–3 ms/键。
+- 流畅度：外挂助手对前台输入法的同步询问已调轻，避免拖慢打字和光标移动——ImeHud 轮询 30→70ms、`SendMessageTimeout` 超时 60→15ms；英文补全定时器 150→250ms、超时 60→15ms。
 - 展开网格对齐：`grid_pad.lua` 的 `width_of` 按显示宽度计（CJK=2、ASCII=1；emoji 的 VS16/ZWJ/肤色/键帽整体按 2），单字/双字/emoji 候选都补到同一格宽（4 字），4 排 5 列上下对齐；布局仍按 Weasel 的候选文字左对齐（没有水平居中项），收紧格子/间距即可减少留白。
 - 已知近似：展开时 `grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→540、T12→650 配 spacing8；改间距/字号需重新估算）。
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
@@ -139,7 +140,7 @@ powershell -ExecutionPolicy Bypass -File .\voice\install.ps1
 
 ### 按应用自动切换输入法（多次手动切换学习）
 
-- ImeHud 会记录**你在同一应用窗口里手动切换中/英**的事件（`Ctrl+空格` 切小狼毫中/英，HUD 检测到状态变化时算一次；不再使用 Win+空格），存入 `%APPDATA%\RimeImeHudpp_prefs.txt`（每 app 保留最近 6 次，如 `hermes=en,zh,en`）
+- ImeHud 会记录**你在同一应用窗口里手动切换中/英**的事件（`Ctrl+空格` 切小狼毫中/英，HUD 检测到状态变化时算一次；不再使用 Win+空格），存入 `%APPDATA%\RimeImeHud\app_prefs.txt`（每 app 保留最近 6 次，如 `hermes=en,zh,en`）
 - **不是首次就记**：最近 6 次里同一状态至少出现 **3 次且严格多于另一状态** 才建立该 app 偏好；平手/不足不自动切
 - **只在鼠标左键点击聚焦应用时触发**：全局低级鼠标钩子，左键按下 ~150ms 后取前台窗口进程名；若该 app 已有偏好且当前中/英状态不同，则自动切换（全部用和 Ctrl+Space 等效的 conversion mode 切换，不再占用/模拟 Win+空格；自动切换期间 1.8s 不计入学习）
 - Alt+Tab/程序切前台不触发；自动切换走现有 HUD 提示（中/abc/ABC）
