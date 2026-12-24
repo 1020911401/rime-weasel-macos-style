@@ -6,6 +6,7 @@
 - **输入法状态 HUD**：屏幕正中弹出 macOS 风格的深色圆角方块，显示「中」/ `abc` / `ABC`（英文大小写随 Caps Lock 区分），约 0.8 秒淡出
 - **联想输入**：上屏后自动给下一词候选（`librime-predict`；Weasel 0.18 的 `rime.dll` 已内置 `predictor` / `predict_translator`，需放 `predict.db`）
 - **超长输入保护**：拼音预编辑太长时只显示末尾 32 字符并前置 `…`；超长候选只截断显示（`candidate_abbreviate_length: 6`，实际上屏仍是完整词）
+- **语音输入（可选）**：`Ctrl+Alt+V` 开始/结束离线语音听写（Windows 自带中文 SAPI 识别器），识别结果直接输入当前光标处；需要可用的麦克风
 - **切换图标**：把小狼毫语言栏/托盘里的默认图标换成 macOS 风格的深色圆角 `中` / `A` 图标（`rime-config/icons/`）
 - **Ctrl+空格**：`中` / `abc` 切换（通过移除微软拼音，让 Ctrl+Space 直接控制小狼毫中英模式）；`Win+空格` 在「小狼毫 ↔ 英语(美国) ABC 键盘」之间切换
 
@@ -25,6 +26,9 @@ hud/                           ImeHud 居中 HUD（C# / WinForms，.NET Framewor
   ImeHud.cs
   build.bat                    用系统自带 csc.exe 编译
   install.ps1                  编译、安装到 %LOCALAPPDATA%\Programs\RimeImeHud、开机自启并启动
+voice/                         语音听写（C# / System.Speech 离线 SAPI）
+  VoiceInput.cs
+  build.bat / install.ps1
 tools/MakeIcons.cs             生成 ime_zh.ico / ime_en.ico（可选）
 scripts/                       可选的系统语言列表调整脚本（先看 README 再跑）
 ```
@@ -113,6 +117,18 @@ Get-WinUserLanguageList | Export-Clixml "$env:USERPROFILE\Desktop\langlist_backu
 csc /nologo /target:exe /out:MakeIcons.exe /r:System.Drawing.dll MakeIcons.cs
 MakeIcons.exe
 ```
+
+## 语音输入（可选）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\voice\install.ps1
+```
+
+- 热键 **`Ctrl+Alt+V`** 开始/结束听写；听写时屏幕中央 HUD 显示「听」+ 右上角红点
+- 使用 Windows 自带的中文离线识别器（SAPI `MS-2052-80-DESK`，本机已安装），识别结果用 `SendInput` Unicode 直接打进当前光标处；中文词间多余空格会自动去掉
+- **需要麦克风处于可用状态**：本机目前只有已配对的蓝牙耳机（vivo TWS 3i / T06，未连接），没有内置麦克风；先在系统里连接蓝牙耳机并在「声音设置 → 输入」选为默认输入设备。没有麦克风时按热键会提示「无麦克风」
+- 离线 SAPI 准确率一般（适合短句/词），如果追求手机输入法级听写准确率，需要再接在线 ASR（讯飞/OpenAI Whisper 等，需要 API Key）；这台 Xeon X5550 无 AVX2，本地 whisper 速度也不划算
+- 代码在 `voice/VoiceInput.cs`，热键里的 `Keys.V` 可改；安装脚本会写入 `HKCU\...\Run\RimeVoiceInput` 开机自启
 
 ## 许可
 
