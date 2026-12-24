@@ -136,6 +136,9 @@ namespace RimeEnglishSuggest
         List<KeyValuePair<string, double>> words = new List<KeyValuePair<string, double>>();
         Dictionary<string, double> wordScores = new Dictionary<string, double>();
         Dictionary<string, int> userWords = new Dictionary<string, int>();
+        Dictionary<string, double> bigramBonus = new Dictionary<string, double>();
+        double maxBigramLog = 1.0;
+        string lastWord = "";
         List<string> shown = new List<string>();
         HashSet<string> exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string buffer = "";
@@ -147,7 +150,7 @@ namespace RimeEnglishSuggest
         IntPtr lastFg = IntPtr.Zero;
         bool englishNow = false, excludedNow = false;
         string dir;
-        string statePath, userPath;
+        string statePath, userPath, bigramPath;
         string wordPath, excludePath;
 
         public SugContext()
@@ -158,8 +161,10 @@ namespace RimeEnglishSuggest
             excludePath = Path.Combine(dir, "english_exclude.txt");
             statePath = Path.Combine(dir, "state.txt");
             userPath = Path.Combine(dir, "english_user.txt");
+            bigramPath = Path.Combine(dir, "english_bigrams.txt");
             LoadWords();
             LoadUser();
+            LoadBigrams();
             LoadExclude();
             timer.Interval = 250;
             timer.Tick += delegate { CheckForeground(); };
@@ -202,6 +207,40 @@ namespace RimeEnglishSuggest
             }
             catch { }
         }
+
+        void LoadBigrams()
+        {
+            try
+            {
+                if (!File.Exists(bigramPath))
+                {
+                    string src = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "english_bigrams.txt");
+                    if (File.Exists(src)) File.Copy(src, bigramPath, false);
+                }
+                if (!File.Exists(bigramPath)) return;
+                List<KeyValuePair<string, double>> raw = new List<KeyValuePair<string, double>>();
+                foreach (string line in File.ReadAllLines(bigramPath))
+                {
+                    string[] p = line.Split('\t');
+                    if (p.Length < 3) continue;
+                    if (!wordScores.ContainsKey(p[1])) continue;
+                    double c;
+                    if (!double.TryParse(p[2], out c)) continue;
+                    raw.Add(new KeyValuePair<string, double>(p[0] + "\u0001" + p[1], Math.Log(1.0 + c)));
+                }
+                foreach (KeyValuePair<string, double> kv in raw) if (kv.Value > maxBigramLog) maxBigramLog = kv.Value;
+                foreach (KeyValuePair<string, double> kv in raw)
+                    bigramBonus[kv.Key] = 0.35 * kv.Value / maxBigramLog;
+            }
+            catch { }
+        }
+        double GetBigramBonus(string prev, string word)
+        {
+            if (string.IsNullOrEmpty(prev)) return 0.0;
+            double v;
+            return bigramBonus.TryGetValue(prev + "\u0001" + word, out v) ? (0.05 + v) : 0.0;
+        }
+
         void LoadUser()
         {
             try
@@ -379,7 +418,7 @@ namespace RimeEnglishSuggest
                 if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
                 {
                     int uc; userWords.TryGetValue(w, out uc);
-                    cands.Add(new KeyValuePair<string, double>(w, kv.Value * (1.0 + 1.5 * uc)));
+                    cands.Add(new KeyValuePair<string, double>(w, kv.Value * (1.0 + 1.5 * uc) + GetBigramBonus(lastWord, w)));
                 }
             }
             foreach (KeyValuePair<string, int> kv in userWords)
@@ -387,7 +426,7 @@ namespace RimeEnglishSuggest
                 string w = kv.Key;
                 if (wordScores.ContainsKey(w)) continue;
                 if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
-                    cands.Add(new KeyValuePair<string, double>(w, 0.02 * (1.0 + 1.5 * kv.Value)));
+                    cands.Add(new KeyValuePair<string, double>(w, 0.02 * (1.0 + 1.5 * kv.Value) + GetBigramBonus(lastWord, w)));
             }
             cands.Sort(delegate(KeyValuePair<string, double> a, KeyValuePair<string, double> b)
             {
@@ -445,8 +484,10 @@ namespace RimeEnglishSuggest
                             {
                                 SendSuffix(pick.Substring(buffer.Length));
                                 RecordUser(pickLower);
+                                lastWord = pickLower;
                             }
                             ignoreUntil = DateTime.Now.AddMilliseconds(120);
+                            buffer = "";
                             HideAll();
                             return (IntPtr)1;
                         }
@@ -496,6 +537,7 @@ namespace RimeEnglishSuggest
                         {
                             string bw = buffer.ToLowerInvariant();
                             if (wordScores.ContainsKey(bw) || userWords.ContainsKey(bw)) RecordUser(bw);
+                            lastWord = bw;
                         }
                         if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
                     }
