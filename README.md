@@ -2,7 +2,7 @@
 
 针对 Windows 的 **小狼毫 Weasel 0.18 + 雾凇拼音 (rime-ice)** 的一套定制：
 
-- **候选窗**：默认单行 5 个窄格子；按 `↑/↓` 展开成 **4 排 × 5 列（20 个）**，收起/展开同宽、同列宽、同字体、同高亮框；`←/→` 逐词，`↑/↓` 跳排同列，`1-5` 选当前排上屏，右侧有 `< >` 翻页箭头
+- **候选窗**：默认单行 5 个（不补等宽，候选间距 8px 自然紧凑、高亮框贴字）；按 `↑/↓` 展开成 **4 排 × 5 列（20 个）**（等宽格子 `TARGET=8` 4 汉字宽、`max_width=520`）；`←/→` 逐词，`↑/↓` 跳排同列，`1-5` 选当前排上屏，右侧有 `< >` 翻页箭头
 - **输入法状态 HUD**：屏幕正中弹出 macOS 风格的深色圆角方块，显示「中」/ `abc` / `ABC`（英文大小写随 Caps Lock 区分），约 0.8 秒淡出
 - **联想输入**：上屏后自动给下一词候选（`librime-predict`；Weasel 0.18 的 `rime.dll` 已内置 `predictor` / `predict_translator`，需放 `predict.db`）
 - **超长输入保护**：拼音预编辑太长时只显示末尾 32 字符并前置 `…`；超长候选只截断显示（`candidate_abbreviate_length: 6`，实际上屏仍是完整词）
@@ -73,7 +73,7 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 
 - 标点、回车、数字、空格、点击候选等**任何方式上屏后都会自动收回单行**（`grid_nav.lua` 的 `commit_notifier` 钩子 + Esc/Backspace 分支；一次性 property 守卫避免重复连接）。
 - 展开/收起通过 `Engine:apply_schema(Schema("rime_ice_expand"/"rime_ice"))` 切 Schema（`Schema::page_size_` 是加载时缓存的，无法用 config 热改），代价是切换瞬间约 0.1 秒；常规打字 ~1–3 ms/键。
-- 已知近似：`grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→560、T12→690）。
+- 已知近似：展开时 `grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→540、T12→650 配 spacing8；改间距/字号需重新估算）。
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
 - 联想输入：已接 `predictor` / `predict_translator`（`switches` 里 `prediction`，默认 `开启联想`，想临时关可切到 `关闭联想`）；`predictor/max_candidates: 5`、`max_iterations: 3`（可连续联想 3 次）。上屏后候选窗仍会显示下一词候选，数字 `1-5` / 空格选中后会继续联想；`grid_nav.lua` 的 `commit_idx` / 空格分支专门处理了「联想态 select 后仍 composing」的情况，避免把下一词一起误上屏。联想只在中文候选上屏后出现，需要 `predict.db`。
 - Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。

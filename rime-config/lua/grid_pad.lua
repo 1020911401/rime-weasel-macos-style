@@ -38,6 +38,17 @@ local function set_comment(cand, newcomment)
 end
 
 local function filter(input, env)
+  local pad_on = false
+  pcall(function()
+    pad_on = env.engine.context:get_option("grid_expand") and true or false
+  end)
+  if not pad_on then
+    -- 单行收起：不补等宽，候选自然宽度、紧凑排布
+    for cand in input:iter() do
+      yield(cand)
+    end
+    return
+  end
   for cand in input:iter() do
     local text = cand.text or ""
     local comment = cand.comment or ""
