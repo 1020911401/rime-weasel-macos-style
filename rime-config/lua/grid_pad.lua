@@ -4,6 +4,20 @@
 -- TARGET=8（4 个汉字宽）、candidate_spacing=8、max_width=520：展开 5 列总宽约 447px；仅展开时补宽，单行自然紧凑。
 -- 影子候选（如 emoji 👋）的 comment 写不进去，就复制成普通 Candidate 再补。
 local TARGET = 8
+local t2s = nil
+pcall(function() t2s = Opencc("t2s.json") end)
+
+local function to_simplified_candidate(cand)
+  local text = cand.text or ""
+  local conv = text
+  if t2s then
+    pcall(function() conv = t2s:convert_text(text) or text end)
+  end
+  if conv == text then return cand end
+  local ok, c2 = pcall(Candidate, "prediction", cand.start, cand._end, conv, cand.comment or "")
+  if ok and c2 then return c2 end
+  return cand
+end
 
 local function width_of(s)
   -- 按显示宽度计：CJK 2，ASCII 1；emoji 组合（VS16/ZWJ/肤色/键帽）整体按 2 计，避免宽度算大导致格子变窄错位
@@ -98,7 +112,8 @@ local function filter(input, env)
           showed_pred = true
           if ctx then pcall(function() ctx:set_property("pred_shown", "1") end) end
         end
-        yield(pad_on and pad_cand(cand) or cand)
+        local pc = to_simplified_candidate(cand)
+        yield(pad_on and pad_cand(pc) or pc)
       end
     else
       yield(pad_on and pad_cand(cand) or cand)
