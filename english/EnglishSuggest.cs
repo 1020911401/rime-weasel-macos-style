@@ -1,0 +1,433 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace RimeEnglishSuggest
+{
+    static class Program
+    {
+        static Mutex _mutex;
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [STAThread]
+        static void Main()
+        {
+            bool created;
+            _mutex = new Mutex(true, "RimeEnglishSuggest.SingleInstance", out created);
+            if (!created) return;
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new SugContext());
+        }
+    }
+
+    class SugForm : Form
+    {
+        public List<string> Words = new List<string>();
+        public int Selected = 0;
+        public SugForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(36, 36, 38);
+            DoubleBuffered = true;
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020; // NOACTIVATE | TOOLWINDOW | TRANSPARENT
+                return cp;
+            }
+        }
+        public void UpdateList(List<string> words, int selected, int x, int y)
+        {
+            Words = words;
+            Selected = selected;
+            using (Graphics g = CreateGraphics())
+            using (Font f = new Font("Segoe UI", 12f, FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                int maxW = 60;
+                foreach (string w in words) maxW = Math.Max(maxW, (int)g.MeasureString(w, f).Width);
+                int wd = Math.Max(110, maxW + 44);
+                int ht = Math.Max(1, words.Count) * 26 + 8;
+                Size = new Size(wd, ht);
+                Region = new Region(RoundRect(new Rectangle(0, 0, wd, ht), 8));
+                Rectangle scr = Screen.FromPoint(new Point(x, y)).WorkingArea;
+                if (x + wd > scr.Right) x = scr.Right - wd;
+                if (y + ht > scr.Bottom) y = Math.Max(scr.Top, y - ht - 24);
+                Location = new Point(Math.Max(scr.Left, x), Math.Max(scr.Top, y));
+            }
+            Invalidate();
+        }
+        static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            int d = radius * 2; GraphicsPath p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure(); return p;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using (Font f = new Font("Segoe UI", 12f, FontStyle.Regular, GraphicsUnit.Pixel))
+            using (SolidBrush normal = new SolidBrush(Color.FromArgb(240, 240, 240)))
+            using (SolidBrush dim = new SolidBrush(Color.FromArgb(150, 150, 150)))
+            using (SolidBrush hiBg = new SolidBrush(Color.FromArgb(235, 235, 235)))
+            using (SolidBrush hiTx = new SolidBrush(Color.FromArgb(25, 25, 25)))
+            {
+                for (int i = 0; i < Words.Count; i++)
+                {
+                    Rectangle row = new Rectangle(4, 4 + i * 26, Width - 8, 26);
+                    if (i == Selected) { g.FillRectangle(hiBg, row); g.DrawString((i + 1) + "  " + Words[i], f, hiTx, row.X + 4, row.Y + 4); }
+                    else { g.DrawString((i + 1) + "  " + Words[i], f, normal, row.X + 4, row.Y + 4); }
+                }
+            }
+        }
+    }
+
+    class SugContext : ApplicationContext
+    {
+        delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        [StructLayout(LayoutKind.Sequential)]
+        struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct POINT { public int X; public int Y; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+
+        [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint tid);
+        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint tid);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+        [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder sb, ref uint size);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int cbSize);
+        [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public int type; [FieldOffset(8)] public KEYBDINPUT ki; }
+
+        SugForm form = new SugForm();
+        List<string> words = new List<string>();
+        List<string> shown = new List<string>();
+        HashSet<string> exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string buffer = "";
+        int selected = 0;
+        DateTime ignoreUntil = DateTime.MinValue;
+        HookProc keyProc, mouseProc;
+        IntPtr keyHook, mouseHook;
+        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+        IntPtr lastFg = IntPtr.Zero;
+        bool englishNow = false, excludedNow = false;
+        string dir;
+        string wordPath, excludePath;
+
+        public SugContext()
+        {
+            dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RimeImeHud");
+            Directory.CreateDirectory(dir);
+            wordPath = Path.Combine(dir, "english_words.txt");
+            excludePath = Path.Combine(dir, "english_exclude.txt");
+            LoadWords();
+            LoadExclude();
+            timer.Interval = 150;
+            timer.Tick += delegate { CheckForeground(); };
+            timer.Start();
+            try
+            {
+                keyProc = KeyHook; mouseProc = MouseHook;
+                IntPtr mod = GetModuleHandle(null);
+                keyHook = SetWindowsHookEx(13, keyProc, mod, 0);   // WH_KEYBOARD_LL
+                mouseHook = SetWindowsHookEx(14, mouseProc, mod, 0); // WH_MOUSE_LL
+            }
+            catch { }
+        }
+
+        void LoadWords()
+        {
+            try
+            {
+                if (!File.Exists(wordPath))
+                {
+                    string src = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "english_words.txt");
+                    if (File.Exists(src)) File.Copy(src, wordPath, false);
+                }
+                if (File.Exists(wordPath))
+                {
+                    foreach (string line in File.ReadAllLines(wordPath))
+                    {
+                        string w = line.Trim().ToLowerInvariant();
+                        if (w.Length >= 2 && IsAsciiLetters(w)) words.Add(w);
+                    }
+                }
+            }
+            catch { }
+        }
+        static bool IsAsciiLetters(string s)
+        {
+            foreach (char c in s) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
+            return true;
+        }
+        void LoadExclude()
+        {
+            string[] def = { "windowsterminal", "wt", "cmd", "conhost", "powershell", "pwsh", "mintty", "bash", "code", "code-insiders", "cursor", "devenv", "idea64", "pycharm64", "webstorm64", "clion64", "goland64", "rider64", "sublime_text", "notepad++", "imehud", "imevoice", "englishsuggest" };
+            try
+            {
+                if (!File.Exists(excludePath)) File.WriteAllLines(excludePath, def, new UTF8Encoding(false));
+                foreach (string line in File.ReadAllLines(excludePath))
+                {
+                    string s = line.Trim().ToLowerInvariant();
+                    if (s.Length > 0 && !s.StartsWith("#")) exclude.Add(s);
+                }
+            }
+            catch { foreach (string s in def) exclude.Add(s); }
+        }
+
+        static string GetProcessName(IntPtr hwnd)
+        {
+            try
+            {
+                uint pid; GetWindowThreadProcessId(hwnd, out pid);
+                IntPtr h = OpenProcess(0x1000, false, pid);
+                if (h == IntPtr.Zero) return "";
+                try
+                {
+                    StringBuilder sb = new StringBuilder(1024); uint sz = (uint)sb.Capacity;
+                    if (QueryFullProcessImageName(h, 0, sb, ref sz))
+                        return Path.GetFileNameWithoutExtension(sb.ToString()).ToLowerInvariant();
+                }
+                finally { CloseHandle(h); }
+            }
+            catch { }
+            return "";
+        }
+        bool QueryConvertMode(IntPtr hwnd, out int mode)
+        {
+            mode = 0;
+            try
+            {
+                IntPtr ime = ImmGetDefaultIMEWnd(hwnd);
+                if (ime == IntPtr.Zero) return false;
+                IntPtr res;
+                if (SendMessageTimeout(ime, 0x0283, new IntPtr(1), IntPtr.Zero, 2, 60, out res) == IntPtr.Zero) return false;
+                mode = (int)res.ToInt64();
+                return mode != 0;
+            }
+            catch { return false; }
+        }
+        bool IsEnglishMode(IntPtr hwnd)
+        {
+            try
+            {
+                uint pid; uint tid = GetWindowThreadProcessId(hwnd, out pid);
+                IntPtr hkl = GetKeyboardLayout(tid);
+                int primary = ((int)((long)hkl & 0xFFFF)) & 0x3FF;
+                if (primary == 0x09) return true;
+                if (primary == 0x04)
+                {
+                    int mode;
+                    if (QueryConvertMode(hwnd, out mode)) return (mode & 1) == 0;
+                }
+            }
+            catch { }
+            return false;
+        }
+        void CheckForeground()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg != lastFg) { lastFg = fg; HideAll(); }
+                if (fg == IntPtr.Zero) return;
+                string app = GetProcessName(fg);
+                excludedNow = exclude.Contains(app);
+                englishNow = !excludedNow && IsEnglishMode(fg);
+                if (excludedNow || !englishNow)
+                {
+                    if (buffer.Length > 0) { buffer = ""; HideAll(); }
+                }
+            }
+            catch { }
+        }
+        void HideAll()
+        {
+            buffer = "";
+            shown.Clear();
+            if (form.Visible) form.Hide();
+        }
+        static void SendSuffix(string s)
+        {
+            foreach (char ch in s)
+            {
+                INPUT[] a = new INPUT[2];
+                a[0].type = 1; a[0].ki.wScan = ch; a[0].ki.dwFlags = 0x0004;
+                a[1].type = 1; a[1].ki.wScan = ch; a[1].ki.dwFlags = 0x0004 | 0x0002;
+                SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+            }
+        }
+        static string ApplyCase(string word, string typed)
+        {
+            bool upper = typed.Length > 0 && char.IsUpper(typed[0]);
+            bool allUpper = typed.Length > 1 && typed.ToUpperInvariant() == typed;
+            string w = word.ToLowerInvariant();
+            if (allUpper) return w.ToUpperInvariant();
+            if (upper) return char.ToUpperInvariant(w[0]) + w.Substring(1);
+            return w;
+        }
+        void UpdateSuggestions()
+        {
+            shown.Clear();
+            if (buffer.Length < 2) { if (form.Visible) form.Hide(); return; }
+            string low = buffer.ToLowerInvariant();
+            foreach (string w in words)
+            {
+                if (w.Length > low.Length && w.StartsWith(low, StringComparison.Ordinal))
+                {
+                    shown.Add(ApplyCase(w, buffer));
+                    if (shown.Count >= 5) break;
+                }
+            }
+            if (shown.Count == 0) { if (form.Visible) form.Hide(); return; }
+            selected = 0;
+            form.UpdateList(shown, selected, CaretX(), CaretY());
+            if (!form.Visible) form.Show();
+            form.Invalidate();
+        }
+        int CaretX() { Point p = CaretPoint(); return p.X; }
+        int CaretY() { Point p = CaretPoint(); return p.Y + 18; }
+        Point CaretPoint()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                uint pid; uint tid = GetWindowThreadProcessId(fg, out pid);
+                GUITHREADINFO gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+                if (GetGUIThreadInfo(tid, ref gi) && gi.hwndCaret != IntPtr.Zero)
+                {
+                    POINT pt = new POINT(); pt.X = gi.rcCaret.Left; pt.Y = gi.rcCaret.Bottom;
+                    ClientToScreen(gi.hwndCaret, ref pt);
+                    return new Point(pt.X, pt.Y);
+                }
+                POINT cur; GetCursorPos(out cur);
+                return new Point(cur.X + 12, cur.Y + 12);
+            }
+            catch { }
+            return new Point(100, 100);
+        }
+        bool Active { get { return form.Visible && shown.Count > 0; } }
+
+        IntPtr KeyHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && (int)wParam == 0x0100) // WM_KEYDOWN
+                {
+                    KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                    int vk = (int)k.vkCode;
+                    if (DateTime.Now < ignoreUntil || !englishNow || excludedNow) { }
+                    else if (vk == 0x09) // Tab
+                    {
+                        if (Active)
+                        {
+                            string pick = shown[selected];
+                            string typedLower = buffer.ToLowerInvariant();
+                            string pickLower = pick.ToLowerInvariant();
+                            if (pickLower.Length > typedLower.Length && pickLower.StartsWith(typedLower, StringComparison.Ordinal))
+                                SendSuffix(pick.Substring(buffer.Length));
+                            ignoreUntil = DateTime.Now.AddMilliseconds(120);
+                            HideAll();
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (vk == 0x26 || vk == 0x28) // Up/Down
+                    {
+                        if (Active)
+                        {
+                            selected = (selected + (vk == 0x28 ? 1 : shown.Count - 1)) % shown.Count;
+                            form.UpdateList(shown, selected, CaretX(), CaretY());
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (vk == 0x1B) // Esc
+                    {
+                        if (Active) { buffer = ""; HideAll(); return CallNextHookEx(keyHook, nCode, wParam, lParam); }
+                        buffer = ""; HideAll();
+                    }
+                    else if (vk >= 0x41 && vk <= 0x5A) // A-Z
+                    {
+                        if (!englishNow || excludedNow)
+                        {
+                            HideAll();
+                        }
+                        else
+                        {
+                            bool shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
+                            bool caps = false;
+                            try { caps = Control.IsKeyLocked(Keys.CapsLock); } catch { }
+                            char ch = (char)('a' + (vk - 0x41));
+                            if (shift ^ caps) ch = char.ToUpperInvariant(ch);
+                            buffer += ch;
+                            UpdateSuggestions();
+                        }
+                    }
+                    else if (vk == 0x08) // Backspace
+                    {
+                        if (buffer.Length > 0)
+                        {
+                            buffer = buffer.Substring(0, buffer.Length - 1);
+                            UpdateSuggestions();
+                        }
+                    }
+                    else if (vk == 0x20 || vk == 0x0D || (vk >= 0x30 && vk <= 0x39) || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF))
+                    {
+                        if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
+                    }
+                    else if (vk == 0x25 || vk == 0x27 || vk == 0x24 || vk == 0x23 || vk == 0x2E) // arrows/home/end/delete
+                    {
+                        if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
+                    }
+                }
+            }
+            catch { }
+            return CallNextHookEx(keyHook, nCode, wParam, lParam);
+        }
+
+        IntPtr MouseHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && ((int)wParam == 0x0201 || (int)wParam == 0x0204)) // L/R button down
+                {
+                    if (buffer.Length > 0 || form.Visible) { buffer = ""; if (form.Visible) form.Hide(); }
+                }
+            }
+            catch { }
+            return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+        }
+    }
+}
