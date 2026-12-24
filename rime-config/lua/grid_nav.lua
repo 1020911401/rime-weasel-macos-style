@@ -92,9 +92,22 @@ end
 local function processor(key, env)
   if key:release() then return 2 end
   local ctx = env.engine.context
-  if not ctx:is_composing() or not ctx:has_menu() then return 2 end
+  if not ctx:is_composing() then return 2 end
   local seg = ctx.composition:back()
   if not seg then return 2 end
+  local repr = key:repr()
+  -- 联想候选态：光标/换行/发送类按键不拦截，关掉联想占位后交还给应用
+  local predMode = false
+  pcall(function() predMode = seg:has_tag("prediction") end)
+  if predMode then
+    if repr == "Left" or repr == "Right" or repr == "Home" or repr == "End"
+       or repr == "Return" or repr == "KP_Enter" or repr == "Shift+Return"
+       or repr == "Shift+space" or repr == "Control+Return" then
+      pcall(function() ctx:clear() end)
+      return 2
+    end
+  end
+  if not ctx:has_menu() then return 2 end
   local menu = seg.menu
   if not menu then return 2 end
 
@@ -163,8 +176,6 @@ local function processor(key, env)
     if ok and target then pcall(function() ctx:highlight(target) end) end
     return ok
   end
-
-  local repr = key:repr()
 
   if not expanded then
     -- ---------- 收起：单行 5 个 ----------

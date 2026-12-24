@@ -76,6 +76,7 @@ scripts/                       可选的系统语言列表调整脚本（先看 
 - 展开网格对齐：`grid_pad.lua` 的 `width_of` 按显示宽度计（CJK=2、ASCII=1；emoji 的 VS16/ZWJ/肤色/键帽整体按 2），单字/双字/emoji 候选都补到同一格宽（4 字），4 排 5 列上下对齐；布局仍按 Weasel 的候选文字左对齐（没有水平居中项），收紧格子/间距即可减少留白。
 - 已知近似：展开时 `grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→540、T12→650 配 spacing8；改间距/字号需重新估算）。
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
+- 联想候选占位时按 `←/→/Home/End/Enter/Shift+Enter/Shift+空格` 会先清掉联想占位并放行给应用（微信里移动光标/换行/发送不会被输入法吞掉），只有数字 1-5 或 Tab 才选联想词
 - 联想输入：已接 `predictor` / `predict_translator`（`switches` 里 `prediction`；`predictor/max_candidates: 5`、`max_iterations: 1` 单步联想）。行为（`grid_nav.lua` + `grid_pad.lua` 的 pred_allow/pred_shown 令牌控制）：刚切到中文/聚焦/清空时**不显示**陈旧联想；只有真实打字选词上屏后才显示一次下一词候选；选中联想词后不会接着联想，要等重新打字上屏后再开启。`grid_nav.lua` 的 `commit_idx` / 空格分支处理了「联想态 select 后仍 composing」，避免误把下一词一起上屏。需要 `predict.db`（见安装步骤）。
 - Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。
 
