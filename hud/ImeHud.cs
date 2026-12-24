@@ -427,7 +427,7 @@ namespace RimeImeHud
                 IntPtr ime = ImmGetDefaultIMEWnd(hwnd);
                 if (ime == IntPtr.Zero) return false;
                 IntPtr res;
-                IntPtr ok = SendMessageTimeout(ime, WM_IME_CONTROL, new IntPtr(IMC_GETCONVERSIONMODE), IntPtr.Zero, 2, 60, out res);
+                IntPtr ok = SendMessageTimeout(ime, WM_IME_CONTROL, new IntPtr(IMC_GETCONVERSIONMODE), IntPtr.Zero, 2, 15, out res);
                 if (ok == IntPtr.Zero) return false;
                 mode = (int)res.ToInt64();
                 return mode != 0;
@@ -452,7 +452,7 @@ namespace RimeImeHud
                 mouseHook = SetWindowsHookEx(14, mouseProc, GetModuleHandle(null), 0); // WH_MOUSE_LL
             }
             catch { }
-            poll.Interval = 30;
+            poll.Interval = 70;
             poll.Tick += delegate { Poll(); if ((DateTime.Now - lastLogCheck).TotalMilliseconds >= 100) { lastLogCheck = DateTime.Now; CheckRimeLog(); } };
             InitRimeLogState();
             poll.Start();

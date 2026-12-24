@@ -1,4 +1,5 @@
 patch:
+  show_notifications: [schema, ascii_mode, ascii_punct, traditionalization, emoji, full_shape, search_single_char]
   style/font_point: 12
   style/label_font_point: 12
   style/comment_font_point: 12

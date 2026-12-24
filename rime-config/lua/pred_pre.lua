@@ -12,13 +12,16 @@ local function init(env)
     ctx.update_notifier:connect(function(c)
       local want = ""
       pcall(function() want = c:get_property("pred_want") or "" end)
-      if want == "1" then
+      local pref = true
+      pcall(function() pref = c:get_option("prediction_pref") end)
+      if want == "1" and pref then
         pcall(function() c:set_property("pred_want", "0") end)
         pcall(function()
           if not c:get_option("prediction") then c:set_option("prediction", true) end
         end)
       elseif c.input == "" and not c:is_composing() then
         pcall(function()
+          c:set_property("pred_want", "0")
           if c:get_option("prediction") then c:set_option("prediction", false) end
         end)
       end

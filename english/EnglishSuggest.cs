@@ -161,7 +161,7 @@ namespace RimeEnglishSuggest
             LoadWords();
             LoadUser();
             LoadExclude();
-            timer.Interval = 150;
+            timer.Interval = 250;
             timer.Tick += delegate { CheckForeground(); };
             timer.Start();
             try
@@ -280,7 +280,7 @@ namespace RimeEnglishSuggest
                 IntPtr ime = ImmGetDefaultIMEWnd(hwnd);
                 if (ime == IntPtr.Zero) return false;
                 IntPtr res;
-                if (SendMessageTimeout(ime, 0x0283, new IntPtr(1), IntPtr.Zero, 2, 60, out res) == IntPtr.Zero) return false;
+                if (SendMessageTimeout(ime, 0x0283, new IntPtr(1), IntPtr.Zero, 2, 15, out res) == IntPtr.Zero) return false;
                 mode = (int)res.ToInt64();
                 return mode != 0;
             }

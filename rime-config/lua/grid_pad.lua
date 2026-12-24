@@ -87,7 +87,7 @@ local function filter(input, env)
   pcall(function()
     ctx = env.engine.context
     pad_on = ctx:get_option("grid_expand") and true or false
-    allow_pred = (ctx:get_property("pred_allow") == "1")
+    allow_pred = (ctx:get_property("pred_allow") == "1") and ctx:get_option("prediction_pref")
   end)
   local showed_pred = false
   for cand in input:iter() do

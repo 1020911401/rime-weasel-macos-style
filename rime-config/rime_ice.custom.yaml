@@ -17,9 +17,9 @@ patch:
     - "xform/^.{1,}(.{32})$/…$1/"
   # 联想输入（librime-predict，rime.dll 内置 predictor/predict_translator；predict.db 放用户目录）
   "switches/+":
-    - name: prediction
+    - name: prediction_pref
       states: ["关闭联想", "开启联想"]
-      reset: 0
+      reset: 1
   "engine/processors/@before 0": lua_processor@*pred_pre
   "engine/processors/@after 0": predictor
   "engine/translators/@before 0": predict_translator
