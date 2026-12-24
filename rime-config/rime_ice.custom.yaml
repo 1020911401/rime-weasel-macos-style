@@ -1,6 +1,6 @@
 # rime-ice 定制：万象语法模型 + 2×5 网格候选（等宽 pad 过滤器 + 网格导航 Lua processor）
 patch:
-  "engine/processors/@before 6": lua_processor@*grid_nav
+  "engine/processors/@before 8": lua_processor@*grid_nav
   "engine/filters/+":
     - lua_filter@*grid_pad
   grammar/language: wanxiang-lts-zh-hans
@@ -19,8 +19,9 @@ patch:
   "switches/+":
     - name: prediction
       states: ["关闭联想", "开启联想"]
-      reset: 1
-  "engine/processors/@before 0": predictor
+      reset: 0
+  "engine/processors/@before 0": lua_processor@*pred_pre
+  "engine/processors/@after 0": predictor
   "engine/translators/@before 0": predict_translator
   predictor/db: predict.db
   predictor/max_candidates: 5

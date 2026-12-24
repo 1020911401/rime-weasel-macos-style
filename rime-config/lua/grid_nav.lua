@@ -65,6 +65,13 @@ local function init(env)
         end
         c:set_property("pred_allow", is_pred and "0" or "1")
         c:set_property("pred_shown", "0")
+        local want = "0"
+        if not is_pred then
+          local ascii = false
+          pcall(function() ascii = c:get_option("ascii_mode") end)
+          if not ascii then want = "1" end
+        end
+        c:set_property("pred_want", want)
       end)
       local ps = env.engine.schema and env.engine.schema.page_size or 0
       if ps >= PS_BIG then
@@ -103,7 +110,7 @@ local function processor(key, env)
     if repr == "Left" or repr == "Right" or repr == "Home" or repr == "End"
        or repr == "Return" or repr == "KP_Enter" or repr == "Shift+Return"
        or repr == "Shift+space" or repr == "Control+Return" then
-      pcall(function() ctx:clear() end)
+      pcall(function() ctx:set_option("prediction", false); ctx:clear() end)
       return 2
     end
   end
