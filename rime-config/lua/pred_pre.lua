@@ -70,7 +70,7 @@ local function init(env)
         else
           local last = c:get_property("pred_opt_last")
           if last == "1" and opt == "0" then set_off(true) end
-          c:set_property("pred_opt_last", opt)
+          if last ~= opt then c:set_property("pred_opt_last", opt) end
         end
       end)
       local want = ""
@@ -149,6 +149,26 @@ local function processor(key, env)
         ctx:set_property("pred_active", "0")
       end)
       return 1
+    else
+      -- 其它按键（标点 - . , ; 字母 6-0、Ctrl+C 等）：先取消联想占位，再放行让按键按正常流程处理。
+      -- 不这样做的话联想占位期间按 '-' 会被 key_binder 当成 Page_Up（has_menu=true）吞掉，联想窗不动也不上屏，
+      -- 微信里连续输入 '-----' 就表现为卡住；字母也要清掉占位才能重新组字。
+      local pass = (repr == "space" or repr == "Left" or repr == "Right" or repr == "Home"
+        or repr == "End" or repr == "Return" or repr == "KP_Enter" or repr == "Shift+Return"
+        or repr == "Shift+space" or repr == "Control+Return"
+        or repr == "1" or repr == "2" or repr == "3" or repr == "4" or repr == "5"
+        or repr == "KP_1" or repr == "KP_2" or repr == "KP_3" or repr == "KP_4" or repr == "KP_5")
+      local modifier_only = (repr == "Shift_L" or repr == "Shift_R" or repr == "Control_L"
+        or repr == "Control_R" or repr == "Alt_L" or repr == "Alt_R" or repr == "Caps_Lock"
+        or repr == "Meta_L" or repr == "Meta_R" or repr == "Super_L" or repr == "Super_R")
+      if not pass and not modifier_only then
+        pcall(function()
+          ctx:set_option("prediction", false)
+          ctx:clear()
+          ctx:set_property("pred_active", "0")
+        end)
+        return 2
+      end
     end
   end
   return 2

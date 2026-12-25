@@ -94,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-all.ps1
 - 展开网格对齐：`grid_pad.lua` 的 `width_of` 按显示宽度计（CJK=2、ASCII=1；emoji 的 VS16/ZWJ/肤色/键帽整体按 2），单字/双字/emoji 候选都补到同一格宽（4 字），4 排 5 列上下对齐；布局仍按 Weasel 的候选文字左对齐（没有水平居中项），收紧格子/间距即可减少留白。
 - 已知近似：展开时 `grid_pad` 用等宽填充把每行定成 5 个，宽度按 4 个汉字；>4 字的长词不会补齐，同一行多个长词（>8 字）偶尔会把行提前折掉。要更宽可同步调大 `lua/grid_pad.lua` 的 `TARGET` 和 `weasel.custom.yaml` 的 `max_width`（T10→540、T12→650 配 spacing8；改间距/字号需重新估算）。
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
-- 联想候选占位时按 `←/→/Home/End/Enter/Shift+Enter/Shift+空格` 会先清掉联想占位并放行给应用（微信里移动光标/换行/发送不会被输入法吞掉）；**`Tab` 或数字 `1`-`5` 采纳联想词**（Tab 采纳当前高亮项，`pred_pre.lua` 在 key_binder 之前拦截）；**空格只取消联想（不选词、不输出空格）**
+- 联想占位时按其它键（标点 `-` `.` `,` `;`、字母、数字 6-0、Ctrl+C 等）会**先取消联想再按正常流程处理**（否则 `-` 会被 key_binder 的 `minus: Page_Up when has_menu` 当成翻页吞掉，微信里连打 `-----` 表现为卡住、既不联想也不上屏）；`←/→/Home/End/Enter/Shift+Enter/Shift+空格` 同样清掉占位后放行给应用（微信里移动光标/换行/发送不会被输入法吞掉）；**`Tab` 或数字 `1`-`5` 采纳联想词**（Tab 采纳当前高亮项，`pred_pre.lua` 在 key_binder 之前拦截）；**空格只取消联想（不选词、不输出空格）**
 - 联想总开关：`Ctrl+Alt+P` 开/关（F4 方案选单里的「关闭联想/开启联想」也可），切换不弹提示；状态记在 `%APPDATA%\RimeImeHud\prediction_off.txt`（文件存在=关闭），重启小狼毫或展开/收起切 Schema 后仍保持；关闭时立刻清掉正在显示的联想
 - 完整内容停止联想：一次上屏 ≥6 个字（整词/整句，`grid_nav.lua` 顶部 `STOP_LEN`）本轮不弹联想（上下文保留，下一词照常）；上屏以句末语气词结尾（吗/呢/吧/啊/呀/哦/嘛/啦/喽/咯/哇/噢/哈）视为句子结束，清空上下文且不联想；标点/英文/数字/回车本来就走非中文分支自动清空
 - 联想占位清理：`pred_pre.lua`（挂在 processor 第 0 位，早于 predictor）在每次组合清空/失焦/选完联想词时先关 `prediction` 选项，只在真实中文上屏的那次打开，避免留下「零长度联想占位」空窗（表现为只有 ‸ 与小状态图标的一条小窗，会吞掉微信里的方向键/Shift+Enter）
