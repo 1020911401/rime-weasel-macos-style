@@ -1,6 +1,6 @@
 # rime-ice 定制：万象语法模型 + 2×5 网格候选（等宽 pad 过滤器 + 网格导航 Lua processor）
 patch:
-  "engine/processors/@before 8": lua_processor@*grid_nav
+  "engine/processors/@before 7": lua_processor@*grid_nav
   "engine/filters/+":
     - lua_filter@*grid_pad
   grammar/language: wanxiang-lts-zh-hans
