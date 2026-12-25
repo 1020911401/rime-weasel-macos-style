@@ -289,22 +289,32 @@ local function compute(pctx, w1, w2, w3)
     if not cur or s > cur then scores[w] = s end
   end
   -- 1) 个人历史（同一个 candidate 取各来源里最高的分，避免重复叠加）
+  -- 个人历史每次上屏 +2（mult=2）：同一条搭配至少出现 2 次（n>=4）才算可靠；
+  -- 只出现 1 次的多半是随手输入/临时词序（例如打问题时连着打了「今天」「其他」），
+  -- 给一个小分，不许它压过通用词频和常见搭配。
+  local function ok(n) return n >= 4 end
   if w3 ~= "" and w2 ~= "" and w1 ~= "" then
     local q = p.quad[w3 .. "\1" .. w2 .. "\1" .. w1]
     if q then
-      for w, n in pairs(q) do add(w, 9 + 2 * log1p(n)) end
+      for w, n in pairs(q) do
+        if ok(n) then add(w, 9 + 2 * log1p(n)) else add(w, 3.5) end
+      end
     end
   end
   if w2 ~= "" and w1 ~= "" then
     local t = p.tri[w2 .. "\1" .. w1]
     if t then
-      for w, n in pairs(t) do add(w, 8 + 2 * log1p(n)) end
+      for w, n in pairs(t) do
+        if ok(n) then add(w, 8 + 2 * log1p(n)) else add(w, 3.2) end
+      end
     end
   end
   if w1 ~= "" then
     local b = p.bi[w1]
     if b then
-      for w, n in pairs(b) do add(w, 5 + 1.5 * log1p(n)) end
+      for w, n in pairs(b) do
+        if ok(n) then add(w, 5 + 1.5 * log1p(n)) else add(w, 2.2) end
+      end
     end
   end
   if #chars >= 3 then
@@ -312,7 +322,13 @@ local function compute(pctx, w1, w2, w3)
       local pre = table.concat(chars, "", #chars - n + 1, #chars)
       local t = p.ctx[pre]
       if t then
-        for w, c in pairs(t) do add(w, 5 + 1.3 * log1p(c) + 0.9 * (n - 3)) end
+        for w, c in pairs(t) do
+          if ok(c) then
+            add(w, 5 + 1.3 * log1p(c) + 0.9 * (n - 3))
+          else
+            add(w, 3.0 + 0.9 * (n - 3)) -- 单次出现的上下文：长上下文仍可用，短上下文让位给语料
+          end
+        end
       end
     end
   end
