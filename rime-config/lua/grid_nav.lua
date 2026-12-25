@@ -174,6 +174,15 @@ local function processor(key, env)
     end)
   end
   if predMode then
+    if repr == "space" then
+      -- 联想态空格：只取消联想，不选词也不输出空格（避免误上屏不想要的联想词）
+      pcall(function()
+        ctx:set_option("prediction", false)
+        ctx:clear()
+        ctx:set_property("pred_active", "0")
+      end)
+      return 1
+    end
     if repr == "Left" or repr == "Right" or repr == "Home" or repr == "End"
        or repr == "Return" or repr == "KP_Enter" or repr == "Shift+Return"
        or repr == "Shift+space" or repr == "Control+Return" then
