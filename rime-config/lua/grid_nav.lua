@@ -12,6 +12,21 @@ local PS_BIG = 20
 local SMALL_ID = "rime_ice"
 local BIG_ID = "rime_ice_expand"
 
+-- 「完整内容」停止联想：
+--   * 一次上屏 >= STOP_LEN 个字（整词/整句）→ 本轮不再弹联想（上下文仍保留，下一词照常联想）
+--   * 上屏以句末语气词结尾（标点/英文/数字走非中文分支，本来就清空上下文）→ 句子结束：清空上下文且不联想
+local STOP_LEN = 6
+local SENT_END = {
+  ["吗"] = true, ["呢"] = true, ["吧"] = true, ["啊"] = true, ["呀"] = true,
+  ["哦"] = true, ["嘛"] = true, ["啦"] = true, ["喽"] = true, ["咯"] = true,
+  ["哇"] = true, ["噢"] = true, ["哈"] = true,
+}
+local function utf8_chars_of(s)
+  local out = {}
+  for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do out[#out + 1] = ch end
+  return out
+end
+
 -- 展开方案：复制编译好的 rime_ice.schema.yaml，只改 page_size 与 schema_id。
 -- Schema::page_size 是加载时缓存的（config:set_int 运行时不生效），只能切 Schema。
 local function ensure_variant()
@@ -70,20 +85,31 @@ local function init(env)
         local txt = nil
         if cand then pcall(function() txt = cand.text end) end
         local has_cjk = txt and txt ~= "" and txt:match("[\228-\233][\128-\191][\128-\191]") ~= nil
+        local complete, sentence_end = false, false
         if has_cjk then
-          local ctx = ""
-          pcall(function() ctx = c:get_property("pred_ctx") or "" end)
-          ctx = ctx .. txt
-          local chars = {}
-          for ch in ctx:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
-          while #chars > 48 do table.remove(chars, 1) end
-          c:set_property("pred_ctx", table.concat(chars))
-          local w1, w2 = "", ""
-          pcall(function() w1 = c:get_property("pred_w1") or "" end)
-          pcall(function() w2 = c:get_property("pred_w2") or "" end)
-          c:set_property("pred_w3", w2)
-          c:set_property("pred_w2", w1)
-          c:set_property("pred_w1", txt)
+          local tchars = utf8_chars_of(txt)
+          sentence_end = SENT_END[tchars[#tchars] or ""] == true
+          complete = sentence_end or #tchars >= STOP_LEN
+          if sentence_end then
+            c:set_property("pred_ctx", "")
+            c:set_property("pred_w1", "")
+            c:set_property("pred_w2", "")
+            c:set_property("pred_w3", "")
+          else
+            local ctx = ""
+            pcall(function() ctx = c:get_property("pred_ctx") or "" end)
+            ctx = ctx .. txt
+            local chars = {}
+            for ch in ctx:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+            while #chars > 48 do table.remove(chars, 1) end
+            c:set_property("pred_ctx", table.concat(chars))
+            local w1, w2 = "", ""
+            pcall(function() w1 = c:get_property("pred_w1") or "" end)
+            pcall(function() w2 = c:get_property("pred_w2") or "" end)
+            c:set_property("pred_w3", w2)
+            c:set_property("pred_w2", w1)
+            c:set_property("pred_w1", txt)
+          end
           pcall(function()
             local dir = (os.getenv("APPDATA") or "") .. "/RimeImeHud/"
             local f = io.open(dir .. "zh_history.txt", "a")
@@ -96,7 +122,7 @@ local function init(env)
           c:set_property("pred_w3", "")
         end
         local want = "0"
-        if (not is_pred) and has_cjk then
+        if (not is_pred) and has_cjk and not complete then
           local ascii = false
           pcall(function() ascii = c:get_option("ascii_mode") end)
           if not ascii then want = "1" end
