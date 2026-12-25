@@ -191,11 +191,18 @@ powershell -ExecutionPolicy Bypass -File .\english\install.ps1
 
 - 仅在**英文模式**（Ctrl+Space 切到小狼毫英文 / 或 ENG 键盘）且当前 app 不在排除名单时生效
 - 输入英文前缀（≥2 字母）弹出候选条（最多 5 个，来自 `%APPDATA%\RimeImeHud\english_words.txt`，约 4 万词，OpenSubtitles 词频 + Google 1 万词加权排序）
+- **英文拼写自动更正（仿 iOS）**：打错的词（Damerau-Levenshtein ≤1，长度≥6 允许 ≤2，且只纠正常见词）在候选里排第一；按空格时自动替换成正确词并补空格（`teh`→`the`、`recieve`→`receive`）；全大写缩写 / camelCase 不改；代码和终端窗口仍被排除
 - 选词方式和中文输入法一致：`1`-`5`（含小键盘）直接选第 n 个补全；鼠标悬停高亮、点击即选；`↑/↓` 移动高亮；`Tab` 采纳当前高亮项（IDE 风格）；`Esc` / 空格 / 标点 / 回车 / 点在别处关闭；保持你敲的大小写风格（全小写、首字母大写、全大写）
 - **代码/终端默认不启用**：排除名单在 `%APPDATA%\RimeImeHud\english_exclude.txt`（默认含 windowsterminal/wt/cmd/powershell/code/cursor/devenv/idea64/pycharm64/…），可按需增删
 - 英文 bigram 排序：`english_bigrams.txt`（150,000 条高频词对，来自 Google 2-word ngram 数据，`w1	w2	count`），输入当前词前会看上一个已输入的词，如 `thank → yo` 优先 you，`good → mo` 优先 morning；无 bigram 时退回词频/个人学习排序
 - 个性化学习：`Tab` 采纳的候选、以及打完整并上屏的已知英文词会记录到 `%APPDATA%\RimeImeHud\english_user.txt`（`word=次数`），同一优先级下会优先出你常用的词
 - 仅做英文**词前缀补全**，不做自动大写/自动更正；自动切换中英文仍由 ImeHud 的按 app 习惯逻辑负责
+
+## 中文拼音拼写容错（仿 iOS 纠错）
+
+- `tools/build_pinyin_map.py` 从雾凇词库生成 `lua/pinyin_map.txt`（10.7 万条拼音 → 常用词；常见词 + 你语料里的词）
+- `pred_zh.lua` 在普通输入时检查：输入的拼音不是某个词的拼音时，尝试「相邻字母颠倒 → 删一个字母 → 按到相邻键」找对应拼音，把正确词放在候选最前面（如 `jitnian`→今天、`jintiann`→今天、`fukejaincha`→妇科检查）
+- 只对纯字母、长度 ≥4 的整段拼音生效；拼音本身合法时不插手
 
 ## 许可
 

@@ -173,6 +173,7 @@ namespace RimeEnglishSuggest
         double maxBigramLog = 1.0;
         string lastWord = "";
         List<string> shown = new List<string>();
+        Dictionary<string, string> corrCache = new Dictionary<string, string>();
         HashSet<string> exclude = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string buffer = "";
         int selected = 0;
@@ -453,6 +454,79 @@ namespace RimeEnglishSuggest
                 SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
             }
         }
+        static void SendKey(ushort vk)
+        {
+            INPUT[] a = new INPUT[2];
+            a[0].type = 1; a[0].ki.wVk = vk; a[0].ki.wScan = 0; a[0].ki.dwFlags = 0;
+            a[1].type = 1; a[1].ki.wVk = vk; a[1].ki.wScan = 0; a[1].ki.dwFlags = 0x0002;
+            SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+        }
+        // Damerau-Levenshtein distance（含相邻换位），超过 limit 提前返回 limit+1
+        static int EditDist(string a, string b, int limit)
+        {
+            int n = a.Length, m = b.Length;
+            if (Math.Abs(n - m) > limit) return limit + 1;
+            int[] prev2 = new int[m + 1];
+            int[] prev = new int[m + 1];
+            int[] cur = new int[m + 1];
+            for (int j = 0; j <= m; j++) prev[j] = j;
+            for (int i = 1; i <= n; i++)
+            {
+                cur[0] = i;
+                int rowMin = cur[0];
+                for (int j = 1; j <= m; j++)
+                {
+                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    int v = Math.Min(Math.Min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+                    if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                        v = Math.Min(v, prev2[j - 2] + 1);
+                    cur[j] = v;
+                    if (v < rowMin) rowMin = v;
+                }
+                if (rowMin > limit) return limit + 1;
+                int[] tmp = prev2; prev2 = prev; prev = cur; cur = tmp;
+            }
+            return prev[m];
+        }
+        // 全大写缩写 / camelCase（如 ABC、iPhone）不做自动更正
+        static bool WorthCorrecting(string typed)
+        {
+            if (typed.Length < 3) return false;
+            bool anyUpper = false, innerUpper = false;
+            for (int i = 0; i < typed.Length; i++)
+                if (char.IsUpper(typed[i])) { anyUpper = true; if (i > 0) innerUpper = true; }
+            if (innerUpper) return false;
+            if (anyUpper && typed.ToUpperInvariant() == typed) return false;
+            return true;
+        }
+        // 英文拼写纠正：给打错的词找最可能的正确词（只对常见词、编辑距离小的情况给结果）
+        string FindCorrection(string low)
+        {
+            if (low.Length < 3 || !IsAsciiLetters(low)) return null;
+            if (wordScores.ContainsKey(low) || userWords.ContainsKey(low)) return null;
+            string cached;
+            if (corrCache.TryGetValue(low, out cached)) return cached;
+            int maxD = low.Length >= 6 ? 2 : 1;
+            string best = null; double bestScore = 0;
+            char c0 = low[0];
+            char c1 = low.Length > 1 ? low[1] : '\0';
+            foreach (KeyValuePair<string, double> kv in words)
+            {
+                string w = kv.Key;
+                if (w.Length < 2 || Math.Abs(w.Length - low.Length) > maxD) continue;
+                if (w[0] != low[0] && !(w.Length > 1 && w[0] == c1 && w[1] == c0)) continue;
+                int d = EditDist(low, w, maxD);
+                if (d == 0 || d > maxD) continue;
+                double minScore = d == 1 ? 0.0015 : 0.01;
+                if (kv.Value < minScore) continue;
+                int uc; userWords.TryGetValue(w, out uc);
+                double sc = kv.Value * (d == 1 ? 1.0 : 0.35) * (1.0 + 0.5 * uc) + GetBigramBonus(lastWord, w);
+                if (sc > bestScore) { bestScore = sc; best = w; }
+            }
+            corrCache[low] = best;
+            if (corrCache.Count > 2000) corrCache.Clear();
+            return best;
+        }
         static string ApplyCase(string word, string typed)
         {
             bool upper = typed.Length > 0 && char.IsUpper(typed[0]);
@@ -474,6 +548,18 @@ namespace RimeEnglishSuggest
                 SendSuffix(pick.Substring(buffer.Length));
                 RecordUser(pickLower);
                 lastWord = pickLower;
+            }
+            else if (pickLower != typedLower && WorthCorrecting(buffer))
+            {
+                // 拼写纠正候选：把打错的词整体替换掉
+                string corr = FindCorrection(typedLower);
+                if (corr != null && corr == pickLower)
+                {
+                    for (int i = 0; i < buffer.Length; i++) SendKey(0x08);
+                    SendSuffix(pick);
+                    RecordUser(pickLower);
+                    lastWord = pickLower;
+                }
             }
             ignoreUntil = DateTime.Now.AddMilliseconds(150);
             buffer = "";
@@ -508,6 +594,16 @@ namespace RimeEnglishSuggest
             });
             for (int i = 0; i < cands.Count && shown.Count < 5; i++)
                 shown.Add(ApplyCase(cands[i].Key, buffer));
+            // 拼写纠正候选：打错的词放第一位（如 teh -> the、recieve -> receive）
+            string corr = WorthCorrecting(buffer) ? FindCorrection(low) : null;
+            if (corr != null)
+            {
+                string cased = ApplyCase(corr, buffer);
+                int idx = shown.IndexOf(cased);
+                if (idx > 0) shown.RemoveAt(idx);
+                if (idx != 0) shown.Insert(0, cased);
+                while (shown.Count > 5) shown.RemoveAt(shown.Count - 1);
+            }
             if (shown.Count == 0) { if (form.Visible) form.Hide(); return; }
             selected = 0;
             form.UpdateList(shown, selected, CaretX(), CaretY());
@@ -608,7 +704,40 @@ namespace RimeEnglishSuggest
                         }
                         if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
                     }
-                    else if (vk == 0x20 || vk == 0x0D || (vk >= 0x30 && vk <= 0x39) || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF))
+                    else if (vk == 0x20) // Space：英文拼写自动更正（仿 iOS：打错的词按空格自动换成正确词 + 空格）
+                    {
+                        bool handled = false;
+                        bool ctrl = ((GetAsyncKeyState(0x11) & 0x8000) != 0) || ((GetAsyncKeyState(0x12) & 0x8000) != 0);
+                        if (!ctrl && WorthCorrecting(buffer))
+                        {
+                            string low = buffer.ToLowerInvariant();
+                            if (!wordScores.ContainsKey(low) && !userWords.ContainsKey(low))
+                            {
+                                string corr = FindCorrection(low);
+                                if (corr != null)
+                                {
+                                    for (int i = 0; i < buffer.Length; i++) SendKey(0x08);
+                                    SendSuffix(ApplyCase(corr, buffer));
+                                    SendSuffix(" ");
+                                    RecordUser(corr);
+                                    lastWord = corr;
+                                    ignoreUntil = DateTime.Now.AddMilliseconds(180);
+                                    buffer = "";
+                                    HideAll();
+                                    handled = true;
+                                }
+                            }
+                        }
+                        if (handled) return (IntPtr)1;
+                        if (buffer.Length >= 2)
+                        {
+                            string bw = buffer.ToLowerInvariant();
+                            if (wordScores.ContainsKey(bw) || userWords.ContainsKey(bw)) RecordUser(bw);
+                            lastWord = bw;
+                        }
+                        if (buffer.Length > 0) { buffer = ""; if (form.Visible) form.Hide(); }
+                    }
+                    else if (vk == 0x0D || (vk >= 0x30 && vk <= 0x39) || (vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF))
                     {
                         if (buffer.Length >= 2)
                         {

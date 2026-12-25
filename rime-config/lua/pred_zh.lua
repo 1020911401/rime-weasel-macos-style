@@ -203,6 +203,82 @@ local function log1p(x)
   return math.log(x + 1)
 end
 
+local pymap = nil
+local function load_py()
+  if pymap ~= nil then return pymap end
+  pymap = {}
+  pcall(function()
+    local f = io.open(appdata() .. "/Rime/lua/pinyin_map.txt", "r")
+    if not f then return end
+    for line in f:lines() do
+      local py, rest = line:match("^([a-z]+)\t(.+)$")
+      if py and rest then
+        local list = {}
+        for w in rest:gmatch("[^|]+") do list[#list + 1] = w end
+        pymap[py] = list
+      end
+    end
+    f:close()
+  end)
+  return pymap
+end
+
+-- 键盘相邻键（用来猜按错的键）
+local KEYNBR = {}
+do
+  local rows = { "qwertyuiop", "asdfghjkl", "zxcvbnm" }
+  for _, row in ipairs(rows) do
+    for i = 1, #row do
+      local ch = row:sub(i, i)
+      local t = KEYNBR[ch] or ""
+      if i > 1 then t = t .. row:sub(i - 1, i - 1) end
+      if i < #row then t = t .. row:sub(i + 1, i + 1) end
+      KEYNBR[ch] = t
+    end
+  end
+end
+
+-- 中文拼音打错的容错：多打/漏打一个字母（删一个）、相邻字母颠倒、按到相邻键 → 查 pinyin_map 找回正确词
+local function typo_candidates(input)
+  if #input < 4 or not input:match("^[a-z]+$") then return {} end
+  local m = load_py()
+  if m[input] then return {} end -- 拼写本身是某个词的拼音，不插手
+  local seen, out = {}, {}
+  local function try(k)
+    local list = m[k]
+    if not list then return end
+    for _, w in ipairs(list) do
+      if #out >= 8 then return end
+      if not seen[w] then
+        seen[w] = true
+        out[#out + 1] = w
+      end
+    end
+  end
+  -- 1) 相邻字母颠倒（最常见：jintian 打成 jitnian）
+  for i = 1, #input - 1 do
+    local a, b = input:sub(i, i), input:sub(i + 1, i + 1)
+    if a ~= b then
+      try(input:sub(1, i - 1) .. b .. a .. input:sub(i + 2))
+    end
+  end
+  -- 2) 删一个字母（多打/漏打：jintiann / fukejianch）
+  for i = 1, #input do
+    try(input:sub(1, i - 1) .. input:sub(i + 1))
+  end
+  -- 3) 按到相邻键
+  for i = 1, #input do
+    local ch = input:sub(i, i)
+    local nbs = KEYNBR[ch]
+    if nbs then
+      for k = 1, #nbs do
+        try(input:sub(1, i - 1) .. nbs:sub(k, k) .. input:sub(i + 1))
+      end
+    end
+  end
+  return out
+end
+
 local function compute(pctx, w1, w2, w3)
   local p = load_personal()
   local chars = utf8_chars(pctx)
@@ -306,6 +382,7 @@ function M.init(env)
     load_ctx()
     load_uni_bi()
     load_personal()
+    load_py()
   end)
 end
 
@@ -322,7 +399,21 @@ function M.func(input, seg, env)
       pred_seg = (active == "1")
     end
   end
-  if not pred_seg then return end
+  if not pred_seg then
+    -- 普通输入：中文拼音拼写容错（打错了也能出正确词，排在最前）
+    local full = ctx.input
+    if seg.start == 0 and seg._end == #full then
+      local list = typo_candidates(full)
+      for i = 1, math.min(5, #list) do
+        local ok, cand = pcall(Candidate, "typo", seg.start, seg._end, list[i], "")
+        if ok and cand then
+          pcall(function() cand.quality = 80 end)
+          yield(cand)
+        end
+      end
+    end
+    return
+  end
   local pctx, w1, w2, w3 = "", "", "", ""
   pcall(function()
     pctx = ctx:get_property("pred_ctx") or ""
