@@ -3,6 +3,7 @@
 --    （tags 必须含 placeholder，否则 Compose 的 Trim 会把它删掉；tags 赋值要用 map 形式
 --     { prediction = true, placeholder = true }，数组形式在 Weasel 0.18 的 librime-lua 报 invalid key to 'next'），
 --    再调 env.engine:compose(ctx) 让引擎翻译这个段 → pred_zh.lua 出候选；
+--  * 联想占位时按 Tab：采纳当前高亮的联想词并上屏（挂在 key_binder 之前，Tab 还没被转成 Shift+Right）；
 --  * 联想占位时按 BackSpace / Esc：清掉联想并吃掉这次按键（不删除已上屏的内容）。
 local function is_pred_seg(seg)
   if not seg then return false end
@@ -61,6 +62,23 @@ local function processor(key, env)
     if repr == "BackSpace" or repr == "Escape" then
       pcall(function()
         ctx:clear()
+        ctx:set_property("pred_active", "0")
+      end)
+      return 1
+    elseif repr == "Tab" then
+      -- Tab 采纳当前高亮的联想词（只上屏这一个词，不连环联想）
+      pcall(function()
+        local idx = back.selected_index or 0
+        local cand = back:get_candidate_at(idx)
+        if not cand then return end
+        local exp = cand.text
+        ctx:highlight(idx)
+        ctx:select(idx)
+        if ctx:is_composing() then
+          local c2 = ctx:get_selected_candidate()
+          if c2 and c2.text == exp then ctx:commit() end
+        end
+        ctx:set_option("prediction", false)
         ctx:set_property("pred_active", "0")
       end)
       return 1
