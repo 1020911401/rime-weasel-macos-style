@@ -3,8 +3,31 @@
 --    （tags 必须含 placeholder，否则 Compose 的 Trim 会把它删掉；tags 赋值要用 map 形式
 --     { prediction = true, placeholder = true }，数组形式在 Weasel 0.18 的 librime-lua 报 invalid key to 'next'），
 --    再调 env.engine:compose(ctx) 让引擎翻译这个段 → pred_zh.lua 出候选；
+--  * Ctrl+Alt+P：联想总开关（开/关，不弹提示）；状态存 %APPDATA%\RimeImeHud\prediction_off.txt（文件存在=关闭），
+--    与 F4 方案选单里的「关闭联想/开启联想」选项(option prediction_pref)双向同步，schema 切换 reset 后由 init 按文件拉回；
 --  * 联想占位时按 Tab：采纳当前高亮的联想词并上屏（挂在 key_binder 之前，Tab 还没被转成 Shift+Right）；
 --  * 联想占位时按 BackSpace / Esc：清掉联想并吃掉这次按键（不删除已上屏的内容）。
+local function off_file()
+  return (os.getenv("APPDATA") or "") .. "/RimeImeHud/prediction_off.txt"
+end
+
+local function is_off()
+  local f = io.open(off_file(), "r")
+  if f then f:close(); return true end
+  return false
+end
+
+local function set_off(off)
+  pcall(function()
+    if off then
+      local f = io.open(off_file(), "w")
+      if f then f:write("1\n"); f:close() end
+    else
+      os.remove(off_file())
+    end
+  end)
+end
+
 local function is_pred_seg(seg)
   if not seg then return false end
   local ok, has = pcall(function() return seg:has_tag("prediction") end)
@@ -23,16 +46,39 @@ end
 
 local function init(env)
   local ctx = env.engine.context
+  -- 持久状态以文件为准：schema 切换/重置会把 option reset 回默认值，这里按文件对齐
+  pcall(function()
+    local off = is_off()
+    local opt = false
+    pcall(function() opt = ctx:get_option("prediction_pref") end)
+    if off and opt then pcall(function() ctx:set_option("prediction_pref", false) end) end
+    ctx:set_property("pred_opt_last", off and "0" or "1")
+  end)
   local ok, hooked = pcall(function() return ctx:get_property("pred_pre_hook") end)
   if ok and hooked == "1" then return end
   pcall(function() ctx:set_property("pred_pre_hook", "1") end)
   pcall(function()
     ctx.update_notifier:connect(function(c)
+      -- 文件=关闭时强制拉回 option false（schema reset 后也能恢复）；option 被用户在 F4 里关掉时写文件持久化
+      pcall(function()
+        local opt = c:get_option("prediction_pref") and "1" or "0"
+        if is_off() then
+          if opt == "1" then
+            c:set_property("pred_opt_last", "0")
+            c:set_option("prediction_pref", false)
+          end
+        else
+          local last = c:get_property("pred_opt_last")
+          if last == "1" and opt == "0" then set_off(true) end
+          c:set_property("pred_opt_last", opt)
+        end
+      end)
       local want = ""
       pcall(function() want = c:get_property("pred_want") or "" end)
       if want ~= "1" then return end
       pcall(function() c:set_property("pred_want", "0") end)
       if c:is_composing() then return end
+      if is_off() then return end
       local pref = false
       pcall(function() pref = c:get_option("prediction_pref") end)
       local ascii = false
@@ -56,6 +102,27 @@ end
 local function processor(key, env)
   local ctx = env.engine.context
   local repr = key:repr()
+  -- Ctrl+Alt+P：联想总开关（开/关不弹提示；关闭时立刻清掉正在显示的联想）
+  if repr == "Control+Alt+p" or repr == "Control+Alt+P" then
+    pcall(function()
+      local cur = false
+      pcall(function() cur = ctx:get_option("prediction_pref") end)
+      local newv = not cur
+      ctx:set_option("prediction_pref", newv)
+      ctx:set_property("pred_opt_last", newv and "1" or "0")
+      set_off(not newv)
+      if not newv then
+        local b = nil
+        pcall(function() b = ctx.composition:back() end)
+        if b and is_pred_seg(b) then
+          ctx:clear()
+          ctx:set_option("prediction", false)
+        end
+        ctx:set_property("pred_active", "0")
+      end
+    end)
+    return 1
+  end
   local back = nil
   pcall(function() back = ctx.composition:back() end)
   if back and is_pred_seg(back) then
