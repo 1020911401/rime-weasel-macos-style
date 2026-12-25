@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-all.ps1
 - 超长输入：Weasel 0.18 的预编辑行不支持真正折行，所以用 `translator/preedit_format` 的正则 `xform/^.{1,}(.{32})$/…$1/` 只显示最后 32 个字符；候选显示用 `style/candidate_abbreviate_length: 6` 截成 `前5字...末字`，**上屏仍是完整文本**。
 - 联想候选占位时按 `←/→/Home/End/Enter/Shift+Enter/Shift+空格` 会先清掉联想占位并放行给应用（微信里移动光标/换行/发送不会被输入法吞掉），只有数字 1-5 或 Tab 才选联想词
 - 联想占位清理：`pred_pre.lua`（挂在 processor 第 0 位，早于 predictor）在每次组合清空/失焦/选完联想词时先关 `prediction` 选项，只在真实中文上屏的那次打开，避免留下「零长度联想占位」空窗（表现为只有 ‸ 与小状态图标的一条小窗，会吞掉微信里的方向键/Shift+Enter）
-- 中文联想（自研 Lua，不再依赖 predict.db）：`lua/pred_pre.lua` 在中文上屏后造一个零长度预测段（tags `prediction/placeholder`，用 map 形式赋值）并 `env.engine:compose(ctx)` 让引擎翻译；`lua/pred_zh.lua` 翻译器把所有来源的候选**统一打分重排**（本地离线 n-gram，不联网）：个人历史（`zh_history.txt`，最近 4000 词：前两词→下一词 > 上一词→下一词 > 最近 3~6 字→下一词，权重最高）+ 导入语料（`zh_ctx.txt` 3~6 字上下文、`zh_bi.txt` 词级 bigram、`zh_uni.txt` 词频）+ 词库搭配（`pred_extra.txt`，2~4 字前缀按位置/前缀长度给分）——最多 5 个、去重、过滤 emoji；没有数据就不弹窗。联想态按 `1`-`5` 或 `Tab` 选词、`←/→/Enter` 等直接放行给应用、`BackSpace`/`Esc` 清掉联想；预测选完不连环联想。上屏的中文词会自动追加到 `RimeImeHud/zh_history.txt` 用于个人联想学习（删掉该文件即可重置）。
+- 中文联想（自研 Lua，不再依赖 predict.db）：`lua/pred_pre.lua` 在中文上屏后造一个零长度预测段（tags `prediction/placeholder`，用 map 形式赋值）并 `env.engine:compose(ctx)` 让引擎翻译；`lua/pred_zh.lua` 翻译器把所有来源的候选**统一打分重排**（本地离线 n-gram，不联网）：个人历史（`zh_history.txt`，最近 4000 词：前 3 词→下一词 > 前 2 词→下一词 > 上一词→下一词 > 最近 3~12 字→下一词，权重最高）+ 导入语料（`zh_ctx.txt` 3~12 字上下文、`zh_bi.txt` 词级 bigram、`zh_tri.txt` 词级 trigram、`zh_uni.txt` 词频）+ 词库搭配（`pred_extra.txt`，2~4 字前缀按位置/前缀长度给分）——最多 5 个、去重、过滤 emoji；没有数据就不弹窗。联想态按 `1`-`5` 或 `Tab` 选词、`←/→/Enter` 等直接放行给应用、`BackSpace`/`Esc` 清掉联想；预测选完不连环联想。上屏的中文词会自动追加到 `RimeImeHud/zh_history.txt` 用于个人联想学习（删掉该文件即可重置）。
 - Weasel 的右侧翻页箭头只能是水平 `< >`（源码写死，非 ▲▼），且只在 `inline_preedit: false` 时绘制，因此拼音预编辑会显示在候选窗上方一行而不是行内。
 
 ## 切换 HUD 与图标
@@ -155,7 +155,8 @@ MakeIcons.exe
 python tools\import_corpus.py "D:\chat_export" "C:\Users\z\Desktop\和美佳" "C:\Users\z\Desktop\公众号文章"
 ```
 
-- 切词用雾凇词库正向最大匹配，写到 `%APPDATA%\RimeImeHud\zh_corpus.txt`（每行一个词，`__BRK__` 为句子边界），同时生成 `zh_ctx.txt`（最近 3~6 字 → 下一词及次数）、`zh_uni.txt`（词频）、`zh_bi.txt`（词级 bigram，次数 ≥2）用于打分重排
+- 切词用雾凇词库正向最大匹配，写到 `%APPDATA%\RimeImeHud\zh_corpus.txt`（每行一个词，`__BRK__` 为句子边界），同时生成 `zh_ctx.txt`（最近 3~12 字 → 下一词及次数）、`zh_uni.txt`（词频）、`zh_bi.txt`（词级 bigram，次数 ≥2）、`zh_tri.txt`（词级 trigram，次数 ≥2）用于打分重排
+- 联想上下文是**整句**：`grid_nav.lua` 每次中文上屏后把 `pred_ctx` 累积到最多 48 字（遇到标点/换行/非中文自动断开），并记录 `pred_w1~w3` 最近三个词；`pred_zh.lua` 的 `CTX_MAX = 12` 决定最长匹配的 n-gram 字数，改它要同步 `tools/import_corpus.py` 的 `MAX_CTX` 并跑一次 `python tools\import_corpus.py --rebuild`（只重算统计文件，不重新切词）
 - 联想时：`zh_history.txt`（实时上屏，最近 4000 个词）> `zh_ctx.txt`（导入语料的句子上下文）> 词库搭配表；删掉 `zh_history.txt`/`zh_corpus.txt`/`zh_ctx.txt` 即可重置个人学习
 - 想让联想更贴你的行业词，把聊天记录导出成 txt（QQ：聊天记录管理 → 导出消息记录为 txt；微信 PC 4.x 没有官方 txt 导出，可选复制聊天文字另存为 txt）丢进去再跑一次脚本，重启小狼毫即可生效
 

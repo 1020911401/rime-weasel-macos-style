@@ -1,11 +1,13 @@
 -- 中文联想翻译器（lua_translator@*pred_zh）：
 -- 当 segment 带 prediction 标签（由 pred_pre.lua 在中文上屏后创建）时给出候选。
 -- 候选来源统一打分后排序（本地离线 n-gram 重排，不联网）：
---   * 个人历史（zh_history.txt，最近 4000 词，权重高）：前两词->下一词、上一词->下一词、最近 3~6 字->下一词
---   * 导入语料（tools/import_corpus.py 生成）：zh_ctx.txt（3~6 字上下文）、zh_bi.txt（词级 bigram）、zh_uni.txt（词频）
+--   * 个人历史（zh_history.txt，最近 4000 词，权重高）：前 3 词/前 2 词/上一词->下一词、最近 3~12 字->下一词
+--   * 导入语料（tools/import_corpus.py 生成）：zh_ctx.txt（3~12 字上下文）、zh_bi.txt（词级 bigram）、
+--     zh_tri.txt（词级 trigram）、zh_uni.txt（词频）
 --   * 词库搭配（lua/pred_extra.txt，tools/build_pred_extra.py 生成）：1~4 字前缀，按排序位置给分
 local LIMIT = 5
-local extras, ctxmap, uni, bimap, personal = nil, nil, nil, nil, nil
+local CTX_MAX = 12 -- 上下文最长字数，必须与 tools/import_corpus.py 的 MAX_CTX 一致
+local extras, ctxmap, uni, bimap, trimap, personal = nil, nil, nil, nil, nil, nil
 
 local function appdata()
   return os.getenv("APPDATA") or ""
@@ -60,6 +62,7 @@ local function load_uni_bi()
   if uni ~= nil then return end
   uni = {}
   bimap = {}
+  trimap = {}
   pcall(function()
     local f = io.open(appdata() .. "/RimeImeHud/zh_uni.txt", "r")
     if f then
@@ -76,6 +79,16 @@ local function load_uni_bi()
       for line in f:lines() do
         local a, b, n = line:match("^([^\t]+)\t([^\t]+)\t(%d+)$")
         if a then bimap[a .. "\1" .. b] = tonumber(n) end
+      end
+      f:close()
+    end
+  end)
+  pcall(function()
+    local f = io.open(appdata() .. "/RimeImeHud/zh_tri.txt", "r")
+    if f then
+      for line in f:lines() do
+        local a, b, cc, n = line:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t(%d+)$")
+        if a then trimap[a .. "\1" .. b .. "\1" .. cc] = tonumber(n) end
       end
       f:close()
     end
@@ -117,12 +130,12 @@ end
 
 -- 把一串「上屏词」序列累加到 personal 统计；"__BRK__" 表示句子边界（重置上下文）
 local function add_sequence(lines, mult, with_ctx)
-  local p2, p1 = nil, nil
+  local p3, p2, p1 = nil, nil, nil
   local buf = ""
   for i = 1, #lines do
     local w = lines[i]
     if w == "__BRK__" then
-      p2, p1 = nil, nil
+      p3, p2, p1 = nil, nil, nil
       buf = ""
     else
       if p1 then
@@ -134,11 +147,17 @@ local function add_sequence(lines, mult, with_ctx)
           local t = personal.tri[k]
           if not t then t = {}; personal.tri[k] = t end
           t[w] = (t[w] or 0) + mult
+          if p3 then
+            local k3 = p3 .. "\1" .. p2 .. "\1" .. p1
+            local t3 = personal.quad[k3]
+            if not t3 then t3 = {}; personal.quad[k3] = t3 end
+            t3[w] = (t3[w] or 0) + mult
+          end
         end
       end
       if with_ctx and buf ~= "" then
         local bl = utf8_len(buf)
-        for L = 3, math.min(6, bl) do
+        for L = 3, math.min(CTX_MAX, bl) do
           local key = utf8_suffix(buf, L)
           local t = personal.ctx[key]
           if not t then t = {}; personal.ctx[key] = t end
@@ -146,18 +165,18 @@ local function add_sequence(lines, mult, with_ctx)
         end
       end
       local combined = buf .. w
-      while utf8_len(combined) > 6 do
+      while utf8_len(combined) > CTX_MAX do
         combined = combined:gsub("^[%z\1-\127\194-\244][\128-\191]*", "", 1)
       end
       buf = combined
-      p2, p1 = p1, w
+      p3, p2, p1 = p2, p1, w
     end
   end
 end
 
 local function load_personal()
   if personal ~= nil then return personal end
-  personal = { bi = {}, tri = {}, ctx = {} }
+  personal = { bi = {}, tri = {}, quad = {}, ctx = {} }
   -- 只有实时上屏历史进入 personal 统计；导入语料通过 zh_ctx / zh_bi / zh_uni 参与打分
   add_sequence(read_lines(appdata() .. "/RimeImeHud/zh_history.txt", 4000), 2, true)
   return personal
@@ -184,7 +203,7 @@ local function log1p(x)
   return math.log(x + 1)
 end
 
-local function compute(pctx, w1, w2)
+local function compute(pctx, w1, w2, w3)
   local p = load_personal()
   local chars = utf8_chars(pctx)
   local scores = {}
@@ -194,6 +213,12 @@ local function compute(pctx, w1, w2)
     if not cur or s > cur then scores[w] = s end
   end
   -- 1) 个人历史（同一个 candidate 取各来源里最高的分，避免重复叠加）
+  if w3 ~= "" and w2 ~= "" and w1 ~= "" then
+    local q = p.quad[w3 .. "\1" .. w2 .. "\1" .. w1]
+    if q then
+      for w, n in pairs(q) do add(w, 9 + 2 * log1p(n)) end
+    end
+  end
   if w2 ~= "" and w1 ~= "" then
     local t = p.tri[w2 .. "\1" .. w1]
     if t then
@@ -207,7 +232,7 @@ local function compute(pctx, w1, w2)
     end
   end
   if #chars >= 3 then
-    for n = math.min(6, #chars), 3, -1 do
+    for n = math.min(CTX_MAX, #chars), 3, -1 do
       local pre = table.concat(chars, "", #chars - n + 1, #chars)
       local t = p.ctx[pre]
       if t then
@@ -215,10 +240,10 @@ local function compute(pctx, w1, w2)
       end
     end
   end
-  -- 2) 导入语料的字级上下文（3~6 字，越长越可信）
+  -- 2) 导入语料的字级上下文（3~12 字，越长越可信）
   local cm = load_ctx()
   if #chars >= 3 then
-    for n = math.min(6, #chars), 3, -1 do
+    for n = math.min(CTX_MAX, #chars), 3, -1 do
       local pre = table.concat(chars, "", #chars - n + 1, #chars)
       local list = cm[pre]
       if list then
@@ -253,6 +278,10 @@ local function compute(pctx, w1, w2)
       if w1 ~= "" then
         local bn = bimap[w1 .. "\1" .. w]
         if bn then s = s + 1.5 + 1.0 * log1p(bn) end
+      end
+      if w2 ~= "" and w1 ~= "" then
+        local tn = trimap[w2 .. "\1" .. w1 .. "\1" .. w]
+        if tn then s = s + 2.0 + 1.2 * log1p(tn) end
       end
       local un = uni[w]
       if un then s = s + 0.25 * log1p(un) end
@@ -294,13 +323,14 @@ function M.func(input, seg, env)
     end
   end
   if not pred_seg then return end
-  local pctx, w1, w2 = "", "", ""
+  local pctx, w1, w2, w3 = "", "", "", ""
   pcall(function()
     pctx = ctx:get_property("pred_ctx") or ""
     w1 = ctx:get_property("pred_w1") or ""
     w2 = ctx:get_property("pred_w2") or ""
+    w3 = ctx:get_property("pred_w3") or ""
   end)
-  local list = compute(pctx, w1, w2)
+  local list = compute(pctx, w1, w2, w3)
   for _, w in ipairs(list) do
     local ok, cand = pcall(Candidate, "prediction", seg.start, seg._end, w, "")
     if ok and cand then

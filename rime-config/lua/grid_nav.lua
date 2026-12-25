@@ -65,7 +65,7 @@ local function init(env)
         end
         c:set_property("pred_allow", is_pred and "0" or "1")
         c:set_property("pred_shown", "0")
-        -- 联想上下文：记录最近上屏的中文（pred_ctx 最近 10 字，pred_w1/pred_w2 最近两个词），
+        -- 联想上下文：记录最近上屏的中文（pred_ctx 整句最多 48 字，pred_w1~w3 最近三个词），
         -- 并把上屏的中文词追加到 zh_history.txt 供个人联想统计（grid_pad.lua 读取）
         local txt = nil
         if cand then pcall(function() txt = cand.text end) end
@@ -76,10 +76,12 @@ local function init(env)
           ctx = ctx .. txt
           local chars = {}
           for ch in ctx:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
-          while #chars > 10 do table.remove(chars, 1) end
+          while #chars > 48 do table.remove(chars, 1) end
           c:set_property("pred_ctx", table.concat(chars))
-          local w1 = ""
+          local w1, w2 = "", ""
           pcall(function() w1 = c:get_property("pred_w1") or "" end)
+          pcall(function() w2 = c:get_property("pred_w2") or "" end)
+          c:set_property("pred_w3", w2)
           c:set_property("pred_w2", w1)
           c:set_property("pred_w1", txt)
           pcall(function()
@@ -91,6 +93,7 @@ local function init(env)
           c:set_property("pred_ctx", "")
           c:set_property("pred_w1", "")
           c:set_property("pred_w2", "")
+          c:set_property("pred_w3", "")
         end
         local want = "0"
         if (not is_pred) and has_cjk then

@@ -17,6 +17,7 @@ CJK = re.compile(r'[\u4e00-\u9fff]')
 NUM = re.compile(r'^\d+(\.\d+)?$')
 DICTS = ["base.dict.yaml", "ext.dict.yaml", "tencent.dict.yaml", "others.dict.yaml"]
 MAX_WORD = 8
+MAX_CTX = 12  # 上下文最长字数（pred_zh.lua 的 CTX_MAX 必须一致）
 
 
 def load_vocab():
@@ -97,24 +98,101 @@ def collect(paths):
     return uniq
 
 
+def build_stats(clean, out_path):
+    """由词序列生成联想统计：zh_ctx.txt（3~MAX_CTX 字上下文）、zh_uni.txt、zh_bi.txt、zh_tri.txt。"""
+    ctx_path = os.path.join(os.path.dirname(out_path), "zh_ctx.txt")
+    # 句子级上下文统计：用前面 3~12 个字（跨词）预测下一个词
+    ctx = collections.defaultdict(dict)
+    uni = collections.Counter()
+    bi = collections.defaultdict(dict)
+    tri = collections.defaultdict(dict)
+    buf = ""
+    prev = None
+    prev2 = None
+    for t in clean:
+        if t == "__BRK__":
+            buf = ""
+            prev = None
+            prev2 = None
+            continue
+        uni[t] += 1
+        if prev is not None:
+            d = bi[prev]
+            d[t] = d.get(t, 0) + 1
+            if prev2 is not None:
+                d2 = tri[prev2 + "\1" + prev]
+                d2[t] = d2.get(t, 0) + 1
+        prev2, prev = prev, t
+        for L in range(3, min(MAX_CTX, len(buf)) + 1):
+            key = buf[-L:]
+            d = ctx[key]
+            d[t] = d.get(t, 0) + 1
+        buf = (buf + t)[-MAX_CTX:]
+    lines = []
+    for key, d in ctx.items():
+        if sum(d.values()) < 2:
+            continue
+        top = sorted(d.items(), key=lambda kv: -kv[1])[:4]
+        lines.append(key + "\t" + "|".join("%s=%d" % (w, n) for w, n in top))
+    lines.sort()
+    with open(ctx_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("ctx keys=%d kept=%d bytes=%d -> %s" % (len(ctx), len(lines), os.path.getsize(ctx_path), ctx_path))
+
+    # 词级 uni / bi / tri 统计，供打分重排
+    base = os.path.dirname(out_path)
+    uni_path = os.path.join(base, "zh_uni.txt")
+    with open(uni_path, "w", encoding="utf-8", newline="\n") as f:
+        for w, n in sorted(uni.items(), key=lambda kv: (-kv[1], kv[0])):
+            f.write("%s\t%d\n" % (w, n))
+    bi_path = os.path.join(base, "zh_bi.txt")
+    bi_lines = []
+    for a, d in bi.items():
+        for b, n in d.items():
+            if n >= 2:
+                bi_lines.append("%s\t%s\t%d" % (a, b, n))
+    bi_lines.sort()
+    with open(bi_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(bi_lines) + "\n")
+    tri_path = os.path.join(base, "zh_tri.txt")
+    tri_lines = []
+    for k, d in tri.items():
+        a, b = k.split("\1", 1)
+        for c, n in d.items():
+            if n >= 2:
+                tri_lines.append("%s\t%s\t%s\t%d" % (a, b, c, n))
+    tri_lines.sort()
+    with open(tri_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(tri_lines) + "\n")
+    print("uni=%d bi_kept=%d tri_kept=%d -> %s" % (
+        len(uni), len(bi_lines), len(tri_lines), base))
+
+
 def main():
     args = sys.argv[1:]
     out_path = os.path.join(os.environ.get("APPDATA", ""), "RimeImeHud", "zh_corpus.txt")
-    ctx_path = os.path.join(os.path.dirname(out_path), "zh_ctx.txt")
     max_tokens = 300000
+    rebuild = False
     paths = []
     i = 0
     while i < len(args):
         if args[i] == "--out" and i + 1 < len(args):
             out_path = args[i + 1]
-            ctx_path = os.path.join(os.path.dirname(out_path), "zh_ctx.txt")
             i += 2
         elif args[i] == "--max-tokens" and i + 1 < len(args):
             max_tokens = int(args[i + 1])
             i += 2
+        elif args[i] == "--rebuild":
+            rebuild = True
+            i += 1
         else:
             paths.append(args[i])
             i += 1
+    if rebuild:
+        # 只重算统计文件，沿用已分词的 zh_corpus.txt（换上下文长度时用）
+        clean = [l.rstrip("\n") for l in open(out_path, encoding="utf-8") if l.strip()]
+        build_stats(clean, out_path)
+        return 0
     if not paths:
         print(__doc__)
         return 1
@@ -145,55 +223,7 @@ def main():
     words = [t for t in clean if t != "__BRK__"]
     print("files=%d tokens=%d words=%d unique=%d -> %s" % (
         len(files), len(clean), len(words), len(set(words)), out_path))
-
-    # 句子级上下文统计：用前面 3~6 个字（跨词）预测下一个词，写到 zh_ctx.txt
-    ctx = collections.defaultdict(dict)
-    uni = collections.Counter()
-    bi = collections.defaultdict(dict)
-    buf = ""
-    prev = None
-    for t in clean:
-        if t == "__BRK__":
-            buf = ""
-            prev = None
-            continue
-        uni[t] += 1
-        if prev is not None:
-            d = bi[prev]
-            d[t] = d.get(t, 0) + 1
-        prev = t
-        for L in range(3, min(6, len(buf)) + 1):
-            key = buf[-L:]
-            d = ctx[key]
-            d[t] = d.get(t, 0) + 1
-        buf = (buf + t)[-6:]
-    lines = []
-    for key, d in ctx.items():
-        if sum(d.values()) < 2:
-            continue
-        top = sorted(d.items(), key=lambda kv: -kv[1])[:4]
-        lines.append(key + "\t" + "|".join("%s=%d" % (w, n) for w, n in top))
-    lines.sort()
-    with open(ctx_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines) + "\n")
-    print("ctx keys=%d kept=%d bytes=%d -> %s" % (len(ctx), len(lines), os.path.getsize(ctx_path), ctx_path))
-
-    # 词级 uni / bi 统计，供打分重排
-    base = os.path.dirname(out_path)
-    uni_path = os.path.join(base, "zh_uni.txt")
-    with open(uni_path, "w", encoding="utf-8", newline="\n") as f:
-        for w, n in sorted(uni.items(), key=lambda kv: (-kv[1], kv[0])):
-            f.write("%s\t%d\n" % (w, n))
-    bi_path = os.path.join(base, "zh_bi.txt")
-    bi_lines = []
-    for a, d in bi.items():
-        for b, n in d.items():
-            if n >= 2:
-                bi_lines.append("%s\t%s\t%d" % (a, b, n))
-    bi_lines.sort()
-    with open(bi_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(bi_lines) + "\n")
-    print("uni=%d bi_kept=%d bytes=%d -> %s" % (len(uni), len(bi_lines), os.path.getsize(bi_path), bi_path))
+    build_stats(clean, out_path)
     print("sample:", " ".join(clean[:40]))
     return 0
 
